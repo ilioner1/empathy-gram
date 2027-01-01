@@ -43,7 +43,7 @@ public class Main extends MediaKit {
     @Override public void onCreate(Bundle state){
         super.onCreate(state);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
-        client=new Client(this);colors(client.prefs.getBoolean("dark",false));
+        client=new Client(this);colors(autoDark());
         login("");
     }
     @Override public void onResume(){super.onResume();active=true;}
@@ -65,7 +65,7 @@ public class Main extends MediaKit {
     void lock(String why){
         generation++;open=false;posting=false;polling=false;password=null;client.stopped=true;
         ui.removeCallbacksAndMessages(null);dismiss();endVoice(false);endPlayer();
-        worker.execute(client::close);users.clear();trusted.clear();unread.clear();rooms.clear();latest.clear();shown.clear();pictures.evictAll();
+        worker.execute(client::close);users.clear();trusted.clear();unread.clear();rooms.clear();latest.clear();shown.clear();pictures.evictAll();feed.clear();
         peer=last=filter=search=quote=edited=replyId="";tab=0;pending=null;
         rows=null;scroll=null;composer=null;palette=null;replyBar=null;quoteLabel=null;sendButton=null;
         login(why);
@@ -112,7 +112,7 @@ public class Main extends MediaKit {
                 String account=client.me,owner=client.scope,name=client.nick;boolean admin=client.master;
                 String target=file!=null&&owner.equals(fileAccount)?attachPeer:"";
                 Media media=null;
-                if(!target.isEmpty()&&fileAction==8)media=loadFile(file);
+                if((!target.isEmpty()&&fileAction==8)||(file!=null&&owner.equals(fileAccount)&&fileAction==10))media=loadFile(file);
                 if(!target.isEmpty()&&fileAction==9)try(OutputStream out=getContentResolver().openOutputStream(file)){
                     out.write(client.attachment(target,exportId));
                 }
@@ -122,7 +122,7 @@ public class Main extends MediaKit {
                     if(preview!=null)pending=preview;};
             });return;
         }
-        if((code==8||code==9)&&result==RESULT_OK&&data!=null&&data.getData()!=null){
+        if((code==8||code==9||code==10)&&result==RESULT_OK&&data!=null&&data.getData()!=null){
             if(open)lock("");fileAction=code;uri=data.getData();resumeSession();
         }
     }
@@ -159,6 +159,8 @@ public class Main extends MediaKit {
             case "auth":return "نام کاربری یا رمز درست نیست";
             case "session":return "نشست تمام شد. دوباره وارد شو";
             case "device":return "این حساب به گوشی دیگری متصل است";
+            case "storySize":return "استوری باید عکس یا ویدیوی حداکثر ۸ مگابایتی باشد";
+            case "partial":return "درخواست حذف به همه نرسید. دوباره تلاش کن.";
             case "size":return "فایل باید حداکثر ۳۲ مگابایت باشد";
             case "full":case "quota":return "فضای سرور یا سهمیه کافی نیست";
             case "domain":return "دامنه معتبر نیست";
@@ -203,12 +205,14 @@ public class Main extends MediaKit {
                 List<String> keys=new ArrayList<>(people.keySet());keys.addAll(groups.keySet());keys.add(client.me);
                 for(String k:keys){List<JSONObject> row=client.messages(k,1,"");if(!row.isEmpty())recents.put(k,row.get(0));}
             }
-            String signature=target+q+people+groups+counts+pins+recents+list.toString();
+            List<JSONObject> highlights=target.isEmpty()?client.stories.feed():new ArrayList<>();
+            String signature=highlights.toString()+target+q+people+groups+counts+pins+recents+list.toString();
             return ()->{
                 polling=false;
                 if(!target.equals(peer)||!q.equals(search)){refresh();return;}
                 users=people;rooms=groups;unread=counts;trusted=pins;
                 if(!chat)latest=recents;
+                if(target.isEmpty())feed=highlights;
                 if(!signature.equals(last)){
                     boolean first=last.isEmpty();last=signature;
                     if(target.isEmpty()){
@@ -221,6 +225,7 @@ public class Main extends MediaKit {
                     }
                 }
                 if(!status.isEmpty())notice(status,false);
+                if(pending!=null&&target.isEmpty()&&fileAction==10){Media file=pending;pending=null;storyComposer(file);}
                 if(pending!=null&&chat){
                     Media file=pending;pending=null;
                     quote=fileQuote;replyId=fileReply;showQuote();
@@ -283,6 +288,7 @@ public class Main extends MediaKit {
         if(!peer.isEmpty()||rows==null)return;
         rows.removeAllViews();
         if(!filter.isEmpty())option(rows,"close","پاک کردن جست‌وجو  •  "+filter,()->{filter="";fillHome();});
+        if(tab==0&&filter.isEmpty())storyStrip();
         if(master&&tab==0&&filter.isEmpty())contact(rows,"bot",false);
         List<String> keys=new ArrayList<>(users.keySet());keys.addAll(rooms.keySet());keys.add(me);
         keys.sort((a,b)->{
@@ -314,6 +320,7 @@ public class Main extends MediaKit {
             (me.equals(lastMessage.optString("from"))&&!k.equals(me)?"شما: ":"")+preview(lastMessage):
             k.equals(me)?"یادداشت‌ها و فایل‌های شخصی":rooms.containsKey(k)?Client.members(rooms.get(k)).size()+" عضو":
             users.get(k).optString("pub").isEmpty()?"در انتظار اولین ورود":trusted.contains(k)?"شروع گفت‌وگو":"تطبیق کد امنیتی";
+        if(!admin&&lastMessage!=null&&!client.prefs.getBoolean(scope+"/previews",true))second="پیام";
         TextView preview=text(second,k.equals("bot")?accent:soft,14);single(preview);add(lines,preview,5);
         LinearLayout tail=box(false);tail.setGravity(Gravity.CENTER);
         if(lastMessage!=null&&!admin)tail.addView(text(time(lastMessage.optLong("at")),soft,12));
@@ -348,22 +355,241 @@ public class Main extends MediaKit {
             else{filter=term.getText().toString().trim();tab=0;home();}
         }));focus(term);
     }
+    boolean autoDark(){
+        return client.prefs.getBoolean("autoDark",false)?
+            (getResources().getConfiguration().uiMode&android.content.res.Configuration.UI_MODE_NIGHT_MASK)==android.content.res.Configuration.UI_MODE_NIGHT_YES:
+            client.prefs.getBoolean("dark",false);
+    }
+    void theme(int mode){
+        client.prefs.edit().putBoolean("autoDark",mode==2).putBoolean("dark",mode==1).apply();
+        colors(autoDark());home();settings();
+    }
+    void section(LinearLayout list,String label){
+        TextView t=bold(label,accent,14);pad(t,14,9);add(list,t,7);
+    }
+    void preference(LinearLayout list,String label,String key,boolean initial){
+        Switch sw=new Switch(this);sw.setText(label);sw.setTextColor(ink);sw.setTextSize(15);
+        sw.setChecked(client.prefs.getBoolean(key,initial));pad(sw,14,6);
+        sw.setOnCheckedChangeListener((v,on)->client.prefs.edit().putBoolean(key,on).apply());
+        list.addView(sw,-1,d(52));
+    }
+    void settings(){
+        LinearLayout list=sheet("تنظیمات");
+        LinearLayout profile=box(true);profile.addView(avatar(me,myName,56),d(56),d(56));
+        LinearLayout labels=box(false);pad(labels,12,4);labels.addView(bold(myName,ink,18));labels.addView(text(client.host,soft,14));fill(profile,labels);add(list,profile,3);
+        option(list,"user","ویرایش نام نمایشی",()->{
+            EditText field=input("نام نمایشی");field.setText(myName);field.setSelection(field.length());
+            prompt(new AlertDialog.Builder(this).setTitle("نامی که مخاطبان می‌بینند").setView(field)
+                .setNegativeButton("لغو",null).setPositiveButton("ذخیره",(d,w)->{
+                    String nick=field.getText().toString().trim();
+                    if(nick.isEmpty()||nick.codePointCount(0,nick.length())>36){notice("نام باید بین ۱ تا ۳۶ حرف باشد",true);return;}
+                    task(()->{String saved=client.call("profile","nick",nick).getString("nick");client.nick=saved;
+                        return ()->{myName=saved;notice("نام روی سرور ذخیره شد",false);settings();};});
+                }));
+        });
+        section(list,"ظاهر گفتگوها");
+        LinearLayout mode=box(true);int choice=client.prefs.getBoolean("autoDark",false)?2:night?1:0;
+        String[] names={"روز","شب","مثل گوشی"};
+        for(int i=0;i<3;i++){int index=i;TextView v=center(names[i],i==choice?W:soft,15);
+            v.setBackground(shape(i==choice?accent:bg,16));action(v,()->{dismiss();theme(index);});fill(mode,v);}
+        add(list,mode,2);
+        int size=client.prefs.getInt("font",17);
+        TextView sample=text("اندازهٔ پیام‌ها  •  "+size,ink,size);pad(sample,14,4);add(list,sample,10);
+        SeekBar scale=new SeekBar(this);scale.setMax(12);scale.setProgress(size-13);add(list,scale,6);
+        scale.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
+            public void onProgressChanged(SeekBar s,int i,boolean user){sample.setTextSize(i+13);sample.setText("اندازهٔ پیام‌ها  •  "+(i+13));client.prefs.edit().putInt("font",i+13).apply();}
+            public void onStartTrackingTouch(SeekBar b){} public void onStopTrackingTouch(SeekBar b){}
+        });
+        preference(list,"طرح پس‌زمینهٔ گفتگوها","pattern",true);
+        preference(list,"پیش‌نمایش پیام در فهرست",scope+"/previews",true);
+        section(list,"حریم خصوصی");
+        preference(list,"ارسال رسید خواندن پیام",scope+"/receipts",true);
+        preference(list,"ارسال رسید بازدید استوری",scope+"/storyReceipts",true);
+        option(list,"lock","قفل فوری برنامه",()->lock(""));
+        option(list,"logout","خروج از حساب",this::signOut);
+    }
+    void signOut(){
+        task(()->{client.call("logout");client.prefs.edit().remove("session").commit();return ()->lock("");});
+    }
     void menu(){
-        LinearLayout list=sheet(myName);
-        LinearLayout info=box(true);info.addView(avatar(me,myName,52),d(52),d(52));
-        TextView who=text(me+"\n"+client.host,soft,13);pad(who,12,6);who.setTextIsSelectable(true);fill(info,who);add(list,info,0);
-        option(list,"saved","پیام‌های ذخیره‌شده",()->go(me));
+        dismiss();hideKeys();
+        Dialog drawer=dialog=new Dialog(this,android.R.style.Theme_Material_Light_Dialog_NoActionBar);
+        Window win=drawer.getWindow();win.addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        win.setBackgroundDrawable(new ColorDrawable(paper));win.setGravity(Gravity.RIGHT);win.setDimAmount(.5f);
+        ScrollView viewport=new ScrollView(this);LinearLayout list=box(false);viewport.addView(list,-1,-2);
+        LinearLayout profile=box(false);profile.setBackground(gradient(bar,night?0xff243f59:0xff528fbc,0));pad(profile,18,24);
+        LinearLayout icons=box(true);icons.addView(avatar(me,myName,64),d(64),d(64));fill(icons,new View(this));
+        icons.addView(icon("theme","تعویض حالت شب و روز",W,()->{
+            client.prefs.edit().putBoolean("dark",!night).putBoolean("autoDark",false).apply();
+            dismiss();colors(!night);home();
+        }));profile.addView(icons,-1,-2);add(profile,bold(myName,W,19),16);
+        TextView who=text(me,0xffe4f2ff,13);who.setTextDirection(View.TEXT_DIRECTION_LTR);who.setTextIsSelectable(true);
+        add(profile,who,4);add(profile,text(client.host,0xffd5ecff,13),4);list.addView(profile,-1,-2);
+        option(list,"photo","استوری من",this::storyMenu);
         option(list,"group","گروه جدید",()->newRoom(false));option(list,"channel","کانال جدید",()->newRoom(true));
+        option(list,"user","مخاطبان",this::compose);
+        option(list,"saved","پیام‌های ذخیره‌شده",()->go(me));
         option(list,"archive","بایگانی",()->{tab=4;home();});
         if(master)option(list,"bot","ربات مدیریت",()->go("bot"));
-        option(list,"theme",night?"روشن کردن پوسته":"حالت شب",()->{
-            client.prefs.edit().putBoolean("dark",!night).apply();colors(!night);home();
-        });
+        option(list,"settings","تنظیمات",this::settings);
         option(list,"lock","قفل کردن",()->lock(""));
-        option(list,"logout","خروج از حساب",()->task(()->{
-            client.call("logout");client.prefs.edit().remove("session").commit();return ()->lock("");
-        }));
+        option(list,"logout","خروج از حساب",this::signOut);
+        drawer.setContentView(viewport);drawer.show();
+        win.setLayout(Math.min(d(330),(int)(getResources().getDisplayMetrics().widthPixels*.86)),-1);
+        viewport.setTranslationX(d(120));viewport.animate().translationX(0).setDuration(210);
     }
+    List<JSONObject> feed=new ArrayList<>();
+    final int[][] gradients={{0xff006d85,0xff38aa91},{0xff5d48ab,0xffcf6591},{0xffaf3945,0xffef9953},{0xff1d283c,0xff406785}};
+    void storyStrip(){
+        HorizontalScrollView rail=new HorizontalScrollView(this);rail.setHorizontalScrollBarEnabled(false);
+        rail.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        LinearLayout items=box(true);pad(items,5,7);rail.addView(items,-2,-2);
+        LinkedHashSet<String> people=new LinkedHashSet<>();people.add(me);
+        for(JSONObject m:feed)people.add(m.optString("from"));
+        for(String k:people){
+            List<JSONObject> posts=new ArrayList<>();boolean unseen=false;
+            for(JSONObject m:feed)if(k.equals(m.optString("from"))){
+                posts.add(0,m);unseen|=!m.optBoolean("viewed");
+            }
+            boolean self=k.equals(me);String label=self?"استوری من":name(k);
+            LinearLayout tile=box(false);tile.setGravity(Gravity.CENTER_HORIZONTAL);
+            FrameLayout rim=new FrameLayout(this);
+            rim.setBackground(posts.isEmpty()?shape(bg,32):unseen||self?gradient(0xff32cfa8,0xff4489f5,32):shape(soft,32));
+            FrameLayout inner=new FrameLayout(this);inner.setBackground(shape(paper,32));place(rim,inner,-1,-1,Gravity.CENTER,2);
+            place(inner,avatar(k,self?myName:label,50),-1,-1,Gravity.CENTER,2);
+            if(self){
+                TextView plus=center("+",W,17);pad(plus,0,0);plus.setBackground(shape(accent,12));
+                place(rim,plus,d(20),d(20),Gravity.BOTTOM|Gravity.RIGHT,0);
+            }
+            tile.addView(rim,d(58),d(58));TextView t=center(label,ink,12);single(t);pad(t,2,2);
+            tile.addView(t,-1,-2);action(tile,()->{if(self)storyMenu();else storyViewer(posts,0);});items.addView(tile,d(79),-2);
+        }
+        if(people.size()==1&&feed.isEmpty()){
+            TextView start=text("استوری تازه\nفقط برای مخاطب‌های انتخابی",soft,13);
+            pad(start,8,2);action(start,this::storyMenu);items.addView(start,-2,-2);
+        }
+        rows.addView(rail,-1,-2);
+        View divider=new View(this);divider.setBackgroundColor(line);rows.addView(divider,-1,d(1));
+    }
+    void storyMenu(){
+        LinearLayout list=sheet("استوری من");List<JSONObject> own=new ArrayList<>();
+        for(JSONObject m:feed)if(me.equals(m.optString("from")))own.add(0,m);
+        if(!own.isEmpty())option(list,"play","مشاهدهٔ استوری‌ها و بازدیدها",()->storyViewer(own,0));
+        option(list,"compose","استوری متنی",()->storyComposer(null));
+        option(list,"photo","عکس یا ویدیو تا ۸ مگابایت",()->{
+            fileAccount=scope;attachPeer="";
+            Intent picker=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE);
+            picker.putExtra(Intent.EXTRA_MIME_TYPES,new String[]{"image/*","video/*"});startActivityForResult(picker,10);
+        });
+    }
+    void storyComposer(Media media){
+        if(media!=null&&(!Stories.mediaType(media.mime)||media.data.length>Stories.MAX_BYTES||media.data.length==0)){
+            notice(explain("storySize"),true);return;
+        }
+        LinearLayout list=sheet("استوری جدید");
+        EditText caption=input(media==null?"اینجا بنویس…":"متن همراه عکس یا ویدیو");caption.setSingleLine(false);
+        caption.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_MULTI_LINE|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        caption.setMaxLines(5);caption.setTextColor(W);caption.setTextSize(20);caption.setHintTextColor(0xccffffff);
+        caption.setGravity(Gravity.CENTER);caption.setMinHeight(d(140));caption.setBackground(gradient(gradients[0][0],gradients[0][1],18));
+        caption.setFilters(new InputFilter[]{new InputFilter.LengthFilter(700)});add(list,caption,4);
+        int[] style={0};
+        if(media==null){
+            LinearLayout palette=box(true);palette.setGravity(Gravity.CENTER);
+            for(int i=0;i<gradients.length;i++){
+                int index=i;View dot=new View(this);dot.setBackground(gradient(gradients[i][0],gradients[i][1],22));
+                action(dot,()->{style[0]=index;caption.setBackground(gradient(gradients[index][0],gradients[index][1],18));});
+                dot.setContentDescription("رنگ "+(i+1));LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(d(38),d(38));
+                lp.setMargins(d(7),0,d(7),0);palette.addView(dot,lp);
+            }
+            add(list,palette,12);
+        }else add(list,center(media.title+"  •  "+bytes(media.data.length),ink,14),4);
+        add(list,center("نمایش تا ۲۴ ساعت • مهلت تحویل رسانه روی سرور تا ۲ ساعت",soft,13),4);
+        section(list,"چه کسانی ببینند؟");
+        Set<String> selected=new LinkedHashSet<>();
+        TextView send=button("انتخاب مخاطب",()->{
+            String value=caption.getText().toString().trim();
+            if(value.isEmpty()&&media==null){caption.setError("متن را وارد کن");return;}
+            if(selected.isEmpty()||selected.size()>69||posting)return;
+            List<String> to=new ArrayList<>(selected);dismiss();posting=true;notice("در حال ارسال استوری…",false);
+            task(()->{client.stories.post(to,value,media==null?"":media.mime,media==null?null:media.data,style[0]);
+                return ()->{posting=false;refresh();notice("استوری برای "+to.size()+" نفر ارسال شد",false);};});
+        });
+        send.setEnabled(false);send.setAlpha(.5f);add(list,send,2);int n=0;
+        for(String k:users.keySet())if(trusted.contains(k)&&ban(k).isEmpty()){
+            n++;CheckBox c=new CheckBox(this);c.setText(name(k)+"  •  "+k);c.setTextColor(ink);
+            c.setButtonTintList(android.content.res.ColorStateList.valueOf(accent));
+            c.setOnCheckedChangeListener((v,on)->{
+                if(on&&selected.size()>=69){v.setChecked(false);return;}
+                if(on)selected.add(k);else selected.remove(k);
+                send.setEnabled(!selected.isEmpty());send.setAlpha(selected.isEmpty()?.5f:1f);
+                send.setText(selected.isEmpty()?"انتخاب مخاطب":"انتشار برای "+selected.size()+" نفر");
+            });list.addView(c,-1,d(54));
+        }
+        if(n==0)add(list,center("اول کد امنیتی یک مخاطب را تأیید کن.",RED,14),8);
+    }
+    void storyViewer(List<JSONObject> items,int index){
+        dismiss();
+        if(index<0||index>=items.size())return;
+        JSONObject story=items.get(index);
+        String who=story.optString("from"),id=story.optString("id"),caption=story.optString("text");
+        long remaining=story.optLong("at")+Stories.DAY-System.currentTimeMillis();
+        if(remaining<=0){notice("زمان استوری تمام شده",false);refresh();return;}
+        boolean own=me.equals(who),file="file".equals(story.optString("kind")),video=story.optString("mime").startsWith("video/");
+        Dialog dlg=dialog=new Dialog(this,android.R.style.Theme_Material_NoActionBar);
+        dlg.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        LinearLayout screen=box(false);int[] colors=gradients[Math.floorMod(story.optInt("style"),gradients.length)];
+        screen.setBackground(gradient(colors[0],colors[1],0));pad(screen,10,14);
+        LinearLayout progress=box(true);
+        for(int i=0;i<items.size();i++){
+            View v=new View(this);v.setBackground(shape(i<=index?W:0x55ffffff,2));
+            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,d(3),1);lp.setMargins(d(1),0,d(1),0);progress.addView(v,lp);
+        }
+        screen.addView(progress,-1,d(4));
+        LinearLayout title=box(true);title.addView(avatar(who,own?myName:name(who),40),d(40),d(40));
+        TextView author=bold((own?myName:name(who))+"  •  "+time(story.optLong("at")),W,16);pad(author,12,4);single(author);fill(title,author);
+        title.addView(icon("close","بستن",W,this::dismiss));add(screen,title,10);
+        FrameLayout surface=new FrameLayout(this);tall(screen,surface);
+        if(file){
+            ImageView media=new ImageView(this);media.setScaleType(ImageView.ScaleType.FIT_CENTER);surface.addView(media,-1,-1);
+            if(video){
+                ImageView start=icon("play","پخش ویدیو",W,()->task(()->{
+                    byte[] data=client.attachment("s:"+who,id);
+                    return ()->{if(dlg.isShowing())play(data,true,caption);};
+                }));start.setBackground(shape(0x60000000,40));place(surface,start,d(72),d(72),Gravity.CENTER,2);
+            }else task(()->{
+                byte[] data=client.attachment("s:"+who,id);
+                try{Drawable image=decode(data,2048);return ()->{if(dlg.isShowing())media.setImageDrawable(image);};}
+                catch(Exception e){return ()->{if(dlg.isShowing())media.setImageDrawable(symbol("photo",W));};}
+            });
+        }
+        if(!caption.isEmpty()){
+            ScrollView sc=new ScrollView(this);sc.setFillViewport(true);
+            TextView label=center(caption,W,file?17:25);label.setTextIsSelectable(false);
+            sc.addView(label,-1,-2);
+            if(file)screen.addView(sc,-1,d(95));else surface.addView(sc,-1,-1);
+        }
+        LinearLayout actions=box(true);
+        actions.addView(icon("back","قبلی",W,()->storyViewer(items,index-1)));
+        if(own){
+            JSONObject views=story.optJSONObject("views");
+            TextView seen=center("بازدیدها  "+(views==null?0:views.length()),W,15);
+            action(seen,()->{LinearLayout people=sheet("بازدیدهای ثبت‌شده");
+                if(views==null||views.length()==0)add(people,center("هنوز بازدیدی ثبت نشده",soft,15),6);
+                else{Iterator<String> it=views.keys();while(it.hasNext()){String k=it.next();option(people,"user",name(k),()->visit(k));}}
+            });fill(actions,seen);
+            actions.addView(icon("trash","حذف استوری",W,()->prompt(new AlertDialog.Builder(this).setTitle("درخواست حذف برای مخاطبان؟")
+                .setNegativeButton("لغو",null).setPositiveButton("حذف",(v,i)->task(()->{
+                    client.stories.remove(id);return ()->{refresh();notice("درخواست حذف ارسال شد",false);};
+                })))));
+        }else{
+            TextView respond=center("پاسخ خصوصی",W,16);action(respond,()->{dismiss();visit(who);});fill(actions,respond);
+            task(()->{client.stories.view(story);return ()->storyStateChanged();});
+        }
+        ImageView next=icon("back","بعدی",W,()->storyViewer(items,index+1));next.setRotation(180);actions.addView(next);
+        screen.addView(actions,-1,d(56));dlg.setContentView(screen);dlg.show();
+        ui.postDelayed(()->{if(dlg.isShowing())dlg.dismiss();},remaining);
+    }
+    void storyStateChanged(){if(open&&peer.isEmpty())refresh();}
     void compose(){
         LinearLayout list=sheet("پیام جدید");
         option(list,"group","گروه جدید",()->newRoom(false));option(list,"channel","کانال جدید",()->newRoom(true));
@@ -506,7 +732,7 @@ public class Main extends MediaKit {
         action(head.getChildAt(2),this::details);
         head.addView(icon("search","جست‌وجوی پیام",W,()->searchBox(true)));
         head.addView(icon("more","گزینه‌های گفتگو",W,this::details));
-        wallpaper(stage);
+        if(client.prefs.getBoolean("pattern",true))wallpaper(stage);else stage.setBackgroundColor(bg);
         if(!ban(p).isEmpty()){
             TextView banned=center(explain(ban(p)),W,14);banned.setBackgroundColor(RED);root.addView(banned,1,new LinearLayout.LayoutParams(-1,-2));
         }
@@ -726,7 +952,7 @@ public class Main extends MediaKit {
             single(label);labels.addView(label,-1,-2);labels.addView(text(bytes(m.optInt("size")),soft,13));fill(info,labels);
             card.addView(info,width-d(25),-2);
         }else{
-            TextView value=text(m.optString("text"),ink,sticker?68:17);value.setMaxWidth(width-d(22));
+            TextView value=text(m.optString("text"),ink,sticker?68:client.prefs.getInt("font",17));value.setMaxWidth(width-d(22));
             value.setLineSpacing(0,1.08f);card.addView(value,-2,-2);
             if(sticker){card.setScaleX(.8f);card.setScaleY(.8f);card.animate().scaleX(1).scaleY(1).setDuration(380).setInterpolator(CubicBezierInterpolator.EASE_OUT_BACK);}
         }

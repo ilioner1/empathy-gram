@@ -23,7 +23,10 @@ public class PhoneTest {
     static final String A="sample-alice", B="sample-bob";
     Main a;
     void frame(String key)throws Exception{
-        View root=a.root;
+        View root=a.dialog!=null&&a.dialog.isShowing()?a.dialog.findViewById(android.R.id.content):a.root;
+        if(root!=a.root&&root instanceof ViewGroup)((ViewGroup)root).getChildAt(0).setTranslationX(0);
+        if(root!=a.root&&root instanceof ViewGroup&&((ViewGroup)root).getChildAt(0) instanceof ScrollView)
+            ((ScrollView)((ViewGroup)root).getChildAt(0)).getChildAt(0).setTranslationY(0);
         int width=a.d(393),height=a.d(850);
         root.measure(View.MeasureSpec.makeMeasureSpec(width,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(height,View.MeasureSpec.EXACTLY));
         root.layout(0,0,width,height);
@@ -98,7 +101,18 @@ public class PhoneTest {
         String rid="r:"+Box.id();
         a.client.saveRoom(B,obj("name","گروه کتاب‌خوانی","owner",B,"users",new JSONArray(Arrays.asList(A,B)),"id",rid,"channel",false));
         a.rooms.putAll(a.client.rooms);
+        for(String author:new String[]{B,"p2","p3","p4"}){
+            String storyId=Box.id();
+            a.client.accept(author,"text",Box.id(),obj("story",true,"from",author,"mid",storyId,"at",System.currentTimeMillis(),"text","صبح بخیر!"));
+        }
+        a.feed=a.client.stories.feed();
+        assertEquals(4,a.feed.size());
         a.home();assertTrue(a.rows.getChildCount()>8);frame("dialogs");
+        a.settings();frame("settings");a.dismiss();
+        a.newRoom(false);frame("group");a.dismiss();
+        a.storyComposer(null);frame("compose");a.dismiss();
+        a.storyViewer(Collections.singletonList(obj("from",A,"at",System.currentTimeMillis(),"text","امروز اولین برف سال بارید ☃","style",1,"id",Box.id())),0);
+        frame("story");a.dismiss();
         a.wallpaper=a.renderPattern();
         a.peer=B;a.showChat("");assertNotNull(a.composer);
         String mid=Box.id();
