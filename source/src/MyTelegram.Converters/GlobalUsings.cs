@@ -1,9 +1,0 @@
-﻿global using MyTelegram.Abstractions;
-global using MyTelegram.Converters.TLObjects.Interfaces;
-global using MyTelegram.Core;
-global using MyTelegram.ReadModel.Interfaces;
-global using MyTelegram.Schema;
-global using MyTelegram.Schema.Extensions;
-global using MyTelegram.Services.Extensions;
-global using MyTelegram.Services.Services;
-global using MyTelegram.Services.TLObjectConverters;

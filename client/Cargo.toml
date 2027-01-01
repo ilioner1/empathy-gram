@@ -1,0 +1,16 @@
+[package]
+name = "eg-core"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "egcore"
+crate-type = ["cdylib","rlib"]
+
+[dependencies]
+p256 = { version="0.13", features=["ecdh"] }
+aes-gcm = "0.10"
+hkdf = "0.12"
+sha2 = "0.10"
+zeroize = "1"
+jni = "0.21"
