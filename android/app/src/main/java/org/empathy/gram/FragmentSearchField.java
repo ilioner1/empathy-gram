@@ -21,7 +21,6 @@ final class FragmentSearchField extends FrameLayout {
         editText.setVerticalScrollBarEnabled(false);
         editText.setHorizontalScrollBarEnabled(false);
         editText.setPadding(dp(48), 0, dp(48), 0);
-        editText.setClipToPadding(true);
         editText.setImeOptions(EditorInfo.IME_ACTION_SEARCH | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
         editText.setGravity((!Lang.en ? Gravity.RIGHT : Gravity.LEFT) | Gravity.CENTER_VERTICAL);
 
