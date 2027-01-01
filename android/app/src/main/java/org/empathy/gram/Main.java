@@ -566,7 +566,7 @@ public class Main extends MediaKit {
             head.addView(storiesStack,0,new LinearLayout.LayoutParams(-2,d(44)));
             head.setPaddingRelative(d(12),0,d(4),0);
             action(storiesStack,this::toggleStories);
-            title.setTextColor(accent);title.setTypeface(Typeface.DEFAULT_BOLD);
+            title.setGravity((Lang.en?Gravity.LEFT:Gravity.RIGHT)|Gravity.CENTER_VERTICAL);title.setTextColor(accent);title.setTypeface(Typeface.DEFAULT_BOLD);
             action(title,this::toggleStories);
         }
         head.addView(icon(nav==1?"phone":"more",nav==1?Lang.t(95):Lang.t(222),ink,nav==1?()->directoryPage(2):this::menu));
@@ -685,14 +685,14 @@ public class Main extends MediaKit {
         if(!status.isEmpty()){
             TextView warning=bold(explain(status),RED,13);lines.addView(warning,-1,-2);
         }
-        TextView label=bold(display,ink,17);label.setTypeface(Typeface.DEFAULT_BOLD);single(label);lines.addView(label,-1,-2);
+        TextView label=bold(display,ink,17);label.setTypeface(Typeface.DEFAULT_BOLD);label.setGravity(Gravity.CENTER_VERTICAL|(Lang.en?Gravity.LEFT:Gravity.RIGHT));single(label);lines.addView(label,-1,-2);
         String second=admin?k:k.equals("bot")?Lang.t(109):lastMessage!=null?
             (me.equals(lastMessage.optString("from"))&&!k.equals(me)?Lang.t(110):"")+preview(lastMessage):
             k.equals(me)?Lang.t(111):rooms.containsKey(k)?Client.members(rooms.get(k)).size()+Lang.t(112):
             users.get(k).optString("pub").isEmpty()?Lang.t(113):trusted.contains(k)?Lang.t(114):Lang.t(79);
         if(!admin&&lastMessage!=null&&!client.prefs.getBoolean(scope+"/previews",true))second=Lang.t(115);
         if(!k.equals(me)&&!tag(k).isEmpty()&&(admin||lastMessage==null||!filter.isEmpty()||nav==1||nav==2))second=tag(k)+(admin?"  •  "+k:"");
-        TextView preview=text(second,soft,16);single(preview);add(lines,preview,2);
+        TextView preview=text(second,soft,16);preview.setGravity(Gravity.CENTER_VERTICAL|(Lang.en?Gravity.LEFT:Gravity.RIGHT));single(preview);add(lines,preview,2);
         LinearLayout tail=box(false);tail.setGravity(Gravity.CENTER);
         tail.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
         if(lastMessage!=null&&!admin){
@@ -1428,12 +1428,13 @@ public class Main extends MediaKit {
                 else notice(Lang.t(259),false);
             });card.addView(reply,-2,-2);
         }
+        FrameLayout mediaTile=null;
         if(file){
             String mime=m.optString("mime");
             if(mime.startsWith("image/")||mime.startsWith("video/")){
                 pad(card,4,4);
                 card.setPadding(d(mine?4:10),d(4),d(mine?10:4),d(3));
-                card.addView(previewTile(m),width-d(14),d(212));
+                mediaTile=previewTile(m);card.addView(mediaTile,width-d(14),d(212));
             }else{
             LinearLayout info=box(true);
             ImageView play=icon(mime.startsWith("audio/")||mime.startsWith("video/")?"play":"file",Lang.t(260),W,null);
@@ -1457,9 +1458,11 @@ public class Main extends MediaKit {
         String meta=(m.optBoolean("edited")?Lang.t(261):"")+new SimpleDateFormat("HH:mm",Locale.US).format(new Date(m.optLong("at")))+
                 (mine&&!p.equals(me)?m.optBoolean("seen")?"  ✓✓":"  ✓":"");
         TextView stamp=text(meta,mine&&!night?0xff4a8857:soft,11);stamp.setTextDirection(View.TEXT_DIRECTION_LTR);
-        if(sticker){stamp.setTextColor(W);stamp.setBackground(shape(0x66406070,12));pad(stamp,6,1);}
+        if(sticker||mediaTile!=null){stamp.setTextColor(W);stamp.setBackground(shape(0x66406070,12));pad(stamp,6,1);}
         LinearLayout.LayoutParams stampLP=new LinearLayout.LayoutParams(-2,-2);stampLP.gravity=Gravity.RIGHT;
-        stampLP.rightMargin=d(file?7:0);card.addView(stamp,stampLP);
+        stampLP.rightMargin=d(file?7:0);
+        if(mediaTile!=null)place(mediaTile,stamp,-2,-2,Gravity.BOTTOM|Gravity.RIGHT,5);
+        else card.addView(stamp,stampLP);
         card.setOnClickListener(v->{if(file)openFile(m);else actions(m);});
         card.setOnLongClickListener(v->{actions(m);return true;});
         card.setOnTouchListener(new View.OnTouchListener(){
@@ -1510,7 +1513,7 @@ public class Main extends MediaKit {
                     Bitmap thumb;
                     try{thumb=inlineBitmap(data,video);}finally{Arrays.fill(data,(byte)0);}
                     ui.post(()->{
-                        if(g!=generation||!p.equals(peer))return;
+                        if(g!=generation||!p.equals(peer)||!tile.isAttachedToWindow())return;
                         pictures.put(key,thumb);v.setImageBitmap(thumb);spinner.setVisibility(View.GONE);
                     });
                 }catch(Exception ignored){
@@ -1519,9 +1522,30 @@ public class Main extends MediaKit {
             });
         };
         action(retry,load);
+        // Only ask the worker for previews in or near the viewport. Keep a bounded bitmap cache.
         tile.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener(){
-            public void onViewAttachedToWindow(View view){view.removeOnAttachStateChangeListener(this);load.run();}
-            public void onViewDetachedFromWindow(View view){}
+            boolean requested;
+            final Rect visible=new Rect();
+            final ViewTreeObserver.OnScrollChangedListener check=this::update;
+            final View.OnLayoutChangeListener measure=(view,l,t,r,b,ol,ot,or,ob)->view.post(this::update);
+            void update(){
+                if(!tile.isAttachedToWindow())return;
+                if(tile.getGlobalVisibleRect(visible)){
+                    if(!requested){requested=true;load.run();}
+                }else if(requested&&v.getDrawable()!=null){
+                    v.setImageDrawable(null);requested=false;
+                }
+            }
+            public void onViewAttachedToWindow(View view){
+                view.addOnLayoutChangeListener(measure);
+                view.getViewTreeObserver().addOnScrollChangedListener(check);
+                view.post(this::update);
+            }
+            public void onViewDetachedFromWindow(View view){
+                view.removeOnLayoutChangeListener(measure);
+                view.getViewTreeObserver().removeOnScrollChangedListener(check);
+                v.setImageDrawable(null);requested=false;
+            }
         });
         return tile;
     }

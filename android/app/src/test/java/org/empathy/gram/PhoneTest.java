@@ -191,6 +191,8 @@ public class PhoneTest {
         a.client.stories.prune(System.currentTimeMillis());
         assertArrayEquals(image,a.client.attachment(B,photo));
         a.shown=a.client.messages(B,50,"");a.paintMessages(true);
+        frame("photo_pending");
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
         a.worker.submit(()->{}).get(25,java.util.concurrent.TimeUnit.SECONDS);
         Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
         ImageView tile=a.rows.findViewWithTag("inline:"+photo);
