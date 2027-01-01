@@ -33,6 +33,57 @@ public class PhoneTest {
         try(FileOutputStream out=new FileOutputStream(new File(dir,key+".png"))){bmp.compress(Bitmap.CompressFormat.PNG,100,out);}
         bmp.recycle();
     }
+    @Test public void fullGroup() throws Exception {
+        byte[] owner=Box.identity();
+        Map<String,byte[]> phones=new LinkedHashMap<>();
+        Map<String,List<JSONObject>> delivered=new LinkedHashMap<>();
+        Client sender=new Client(RuntimeEnvironment.getApplication()){
+            @Override JSONObject call(String op,Object... fields)throws Exception{
+                assertEquals("send",op);
+                JSONObject args=obj(fields);String dest=args.getString("target");
+                byte[] cipher=Box.dec.decode(args.getString("body"));
+                assertTrue(cipher.length<=32768);
+                byte[] data=Box.packet(false,phones.get(dest),Box.pub(owner),A,dest,
+                    args.getString("kind"),args.getString("id"),cipher);
+                delivered.computeIfAbsent(dest,k->new ArrayList<>()).add(
+                    new JSONObject(new String(data,java.nio.charset.StandardCharsets.UTF_8)));
+                return obj();
+            }
+        };
+        sender.me=A;sender.scope="seventy";sender.initTables(SQLiteDatabase.create(null));
+        Field identity=Client.class.getDeclaredField("identity");identity.setAccessible(true);identity.set(sender,owner);
+        Field key=Client.class.getDeclaredField("storage");key.setAccessible(true);key.set(sender,Box.rand(32));
+        for(int i=0;i<70;i++){
+            String k=String.format(Locale.ROOT,"member-%024d",i);
+            phones.put(k,Box.identity());String pk=Box.pub(phones.get(k));
+            sender.users.put(k,obj("nick","مخاطب "+i,"user",k,"pub",pk,"ban",""));
+            sender.prefs.edit().putString(sender.scope+":"+k,pk).apply();
+        }
+        List<String> all=new ArrayList<>(phones.keySet());
+        try{sender.createRoom("زیاد",all,false);fail("71 accepted");}catch(Client.Failure e){assertEquals("invalid",e.reason);}
+        try{sender.createRoom("کانال",all.subList(0,32),true);fail("33 accepted");}catch(Client.Failure e){assertEquals("invalid",e.reason);}
+        assertTrue(delivered.isEmpty());assertTrue(sender.rooms.isEmpty());
+        List<String> invited=all.subList(0,69);
+        String rid=sender.createRoom("گروه بزرگ",invited,false);
+        sender.publish(rid,obj("text","سلام به همه"),null);
+        assertEquals(69,delivered.size());
+        for(String k:invited){
+            List<JSONObject> got=delivered.get(k);assertEquals(2,got.size());
+            assertEquals(70,Client.members(got.get(0).getJSONObject("spec")).size());
+            assertEquals(rid,got.get(1).getString("room"));assertEquals("سلام به همه",got.get(1).getString("text"));
+        }
+        Client receiver=new Client(RuntimeEnvironment.getApplication());
+        receiver.me=all.get(0);receiver.scope="recipient";receiver.initTables(SQLiteDatabase.create(null));
+        key.set(receiver,Box.rand(32));receiver.users.putAll(sender.users);receiver.users.put(A,obj("user",A));
+        List<JSONObject> mail=delivered.get(receiver.me);
+        JSONObject oversized=new JSONObject(mail.get(0).toString());
+        oversized.getJSONObject("spec").getJSONArray("users").put(all.get(69));
+        try{receiver.accept(A,"text",Box.id(),oversized);fail("Oversized invite");}catch(Client.Failure e){assertEquals("invalid",e.reason);}
+        assertTrue(receiver.rooms.isEmpty());
+        for(JSONObject packet:mail)receiver.accept(A,"text",Box.id(),packet);
+        assertEquals(1,receiver.messages(rid,10,"").size());
+        receiver.close();sender.close();
+    }
     @Test public void phone()throws Exception{
         ActivityController<Main> c=Robolectric.buildActivity(Main.class).setup();a=c.get();
         assertFalse(a.open);frame("login");

@@ -371,23 +371,69 @@ public class Main extends MediaKit {
         for(String k:users.keySet())option(list,"user",name(k)+(trusted.contains(k)?"":"  •  تأیید نشده"),()->visit(k));
     }
     void newRoom(boolean channel){
-        LinearLayout list=sheet(channel?"کانال جدید":"گروه جدید");EditText input=input(channel?"نام کانال":"نام گروه");add(list,input,6);
-        add(list,center("حداکثر ۳۱ مخاطب تأییدشده را انتخاب کن. اعضا در این نسخه ثابت هستند.",soft,13),4);
+        dismiss();hideKeys();
+        int cap=Client.capacity(channel);
+        Dialog picker=dialog=new Dialog(this,android.R.style.Theme_Material_Light_NoActionBar);
+        Window window=picker.getWindow();window.addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        LinearLayout list=box(false);list.setBackgroundColor(paper);
+        list.setOnApplyWindowInsetsListener((v,w)->{v.setPadding(w.getSystemWindowInsetLeft(),w.getSystemWindowInsetTop(),w.getSystemWindowInsetRight(),w.getSystemWindowInsetBottom());return w;});
+        LinearLayout top=box(true);top.setBackgroundColor(bar);top.addView(icon("back","بازگشت",W,this::dismiss));
+        fill(top,bold(channel?"کانال جدید":"گروه جدید",W,19));
+        TextView count=bold("",W,16);pad(count,16,0);count.setTextDirection(View.TEXT_DIRECTION_LTR);top.addView(count,-2,-2);
+        list.addView(top,-1,d(58));
+        LinearLayout body=box(false);pad(body,14,10);tall(list,body);
+        EditText input=input(channel?"نام کانال":"نام گروه");add(body,input,0);
+        EditText searchMember=input("جست‌وجوی نام یا شناسه");add(body,searchMember,8);
         Set<String> chosen=new LinkedHashSet<>();
-        for(String k:trusted)if(ban(k).isEmpty()){
-            CheckBox c=new CheckBox(this);c.setText(name(k));c.setTextColor(ink);c.setTextSize(16);
-            c.setOnCheckedChangeListener((v,b)->{if(b)chosen.add(k);else chosen.remove(k);});
-            list.addView(c,-1,d(48));
-        }
-        if(trusted.isEmpty())add(list,center("اول از صفحهٔ مخاطبان کدهای امنیتی را تأیید کن.",RED,14),10);
-        else add(list,button("ساخت و ارسال دعوت",()->{
+        LinearLayout controls=box(true);TextView hint=text("مخاطبان تأییدشده • با احتساب خودت",soft,13);
+        fill(controls,hint);TextView clear=center("لغو انتخاب",accent,14);
+        controls.addView(clear,-2,d(44));add(body,controls,0);
+        ScrollView scroller=new ScrollView(this);LinearLayout people=box(false);scroller.addView(people,-1,-2);tall(body,scroller);
+        TextView send=button("ساخت و ارسال دعوت",()->{
             String value=input.getText().toString().trim();
-            if(value.isEmpty()||value.length()>48||chosen.isEmpty()||chosen.size()>31){input.setError("نام و اعضا را بررسی کن");return;}
+            if(value.isEmpty()||value.length()>48){input.setError("نام باید بین ۱ تا ۴۸ نویسه باشد");return;}
+            if(chosen.isEmpty()||chosen.size()>=cap)return;
+            List<String> invitees=new ArrayList<>(chosen);
             dismiss();notice("ارسال دعوت…",false);task(()->{
-                String rid=client.createRoom(value,new ArrayList<>(chosen),channel);
+                String rid=client.createRoom(value,invitees,channel);
                 return ()->{last="";refresh();notice("گفت‌وگو ساخته شد",false);};
             });
-        }),12);
+        });add(body,send,8);
+        Map<String,CheckBox> boxes=new LinkedHashMap<>();
+        Runnable update=()->{
+            count.setText(String.format(new Locale("fa"),"%d / %d",chosen.size()+1,cap));
+            boolean full=chosen.size()+1>=cap;
+            hint.setText(full?"ظرفیت تکمیل شد • با احتساب خودت":"مخاطبان تأییدشده • با احتساب خودت");
+            for(CheckBox check:boxes.values()) {
+                boolean enabled=!full||check.isChecked();
+                check.setEnabled(enabled);check.setAlpha(enabled?1f:.42f);
+            }
+            clear.setVisibility(chosen.isEmpty()?View.GONE:View.VISIBLE);
+            send.setEnabled(!chosen.isEmpty());send.setAlpha(chosen.isEmpty()?.48f:1f);
+        };
+        for(String k:users.keySet())if(trusted.contains(k)&&!k.equals(me)&&ban(k).isEmpty()){
+            CheckBox c=new CheckBox(this);c.setText(name(k)+"\n"+k);c.setTextColor(ink);c.setTextSize(15);
+            c.setButtonTintList(android.content.res.ColorStateList.valueOf(accent));c.setMinHeight(d(60));pad(c,8,6);
+            c.setOnCheckedChangeListener((v,b)->{
+                if(b&&chosen.size()>=cap-1){v.setChecked(false);return;}
+                if(b)chosen.add(k);else chosen.remove(k);
+                update.run();
+            });
+            boxes.put(k,c);people.addView(c,-1,-2);
+        }
+        TextView empty=center(boxes.isEmpty()?"ابتدا کد امنیتی مخاطبان را تأیید کن.":"مخاطبی پیدا نشد",soft,15);
+        add(people,empty,14);empty.setVisibility(boxes.isEmpty()?View.VISIBLE:View.GONE);
+        action(clear,()->{for(CheckBox c:boxes.values())c.setChecked(false);});
+        watch(searchMember,q->{
+            String term=q.trim().toLowerCase(Locale.ROOT);int visible=0;
+            for(CheckBox c:boxes.values()){
+                boolean match=c.getText().toString().toLowerCase(Locale.ROOT).contains(term);
+                c.setVisibility(match?View.VISIBLE:View.GONE);if(match)visible++;
+            }
+            empty.setVisibility(visible==0?View.VISIBLE:View.GONE);scroller.scrollTo(0,0);
+        });
+        update.run();picker.setContentView(list);picker.show();window.setLayout(-1,-1);
     }
     void check(String key){
         task(()->{

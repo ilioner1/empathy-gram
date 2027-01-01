@@ -15,7 +15,8 @@ import org.json.*;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.empathy.gram.Box.*;
 
-final class Client {
+class Client {
+    static int capacity(boolean channel){return channel?32:70;}
     static class Failure extends IOException { final String reason; Failure(String r){super(r);reason=r;} }
     static JSONObject obj(Object... fields)throws Exception{
         JSONObject v=new JSONObject();
@@ -163,7 +164,7 @@ final class Client {
         String id=room.getString("id");
         List<String> list=members(room);
         if(!id.matches("r:[0-9a-f]{32}")||rooms.containsKey(id)||!origin.equals(room.getString("owner"))
-                ||!list.contains(me)||!list.contains(origin)||list.size()>32||list.size()<2
+                ||!list.contains(me)||!list.contains(origin)||list.size()>capacity(room.optBoolean("channel"))||list.size()<2
                 ||new HashSet<>(list).size()!=list.size()||!usersAndMe().containsAll(list)
                 ||room.getString("name").length()>48||room.getString("name").trim().isEmpty())throw new Failure("invalid");
         db.execSQL("INSERT INTO rooms VALUES(?,?)",new Object[]{id,local(true,id,id,"room",room.toString().getBytes(UTF_8))});
@@ -171,7 +172,11 @@ final class Client {
     }
     Set<String> usersAndMe(){Set<String> all=new HashSet<>(users.keySet());all.add(me);return all;}
     String createRoom(String name,List<String> chosen,boolean broadcast)throws Exception{
-        for(String user:chosen)if(!trusted(user))throw new Failure("key");
+        if(chosen.isEmpty()||chosen.size()>=capacity(broadcast))throw new Failure("invalid");
+        for(String user:chosen){
+            if(!trusted(user))throw new Failure("key");
+            if(!users.get(user).optString("ban").isEmpty())throw new Failure("unavailable");
+        }
         String rid="r:"+id();JSONArray members=new JSONArray(chosen);members.put(me);
         JSONObject room=obj("owner",me,"users",members,"name",name,"id",rid,"channel",broadcast);
         saveRoom(me,room);
