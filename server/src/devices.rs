@@ -3,11 +3,7 @@ use rusqlite::Connection;
 pub fn valid_secret(v:&str)->bool{v.len()==64&&v.bytes().all(|c|c.is_ascii_hexdigit())}
 pub fn login(db:&Connection,v:&V,user:&str,t:i64)->Result<V>{
     let proof=field(v,"proof");
-    let ticket=field(v,"ticket");
-    if !ticket.is_empty(){
-        let bundle:Option<String>=db.query_row("SELECT bundle FROM links WHERE account=?1 AND ticket=?2 AND expiry>?3",params![user,ticket,t],|r|r.get(0)).optional()?;
-        return Ok(match bundle{Some(data)=>json!({"bundle":data}),None=>err("pair")})
-    }
+    if v["api"]!=6{return Ok(err("upgrade"))}
     if !valid_secret(proof){return Ok(err("device"))}
     let id=digest(proof);
     let primary=db.query_row("SELECT primary_device FROM devices WHERE account=?1 AND id=?2",params![user,id],|r|r.get::<_,bool>(0)).optional()?;
@@ -16,13 +12,14 @@ pub fn login(db:&Connection,v:&V,user:&str,t:i64)->Result<V>{
     let tx=db.unchecked_transaction()?;
     if primary.is_none(){
         let count:i64=tx.query_row("SELECT count(*) FROM devices WHERE account=?1",[user],|r|r.get(0))?;
-        if count==0 {
-            if tx.query_row("SELECT pub IS NOT NULL FROM users WHERE name=?1",[user],|r|r.get::<_,bool>(0))?{return Ok(err("device"))}
-        }else if count>=4||tx.execute("DELETE FROM links WHERE account=?1 AND proof=?2 AND expiry>?3",params![user,id,t])?!=1{
-            return Ok(err("device"))
+        if count>=4{
+            // A new password-authenticated installation replaces the oldest session.
+            tx.execute("DELETE FROM devices WHERE id=(SELECT id FROM devices WHERE account=?1 ORDER BY expiry<=?2 DESC,last_login,rowid LIMIT 1)",params![user,t])?;
         }
-        tx.execute("INSERT INTO devices(id,account,label,primary_device,expiry,last_login) VALUES(?1,?2,?3,?4,0,?5)",params![id,user,label,count==0,t])?;
+        tx.execute("INSERT INTO devices(id,account,label,primary_device,expiry,last_login) VALUES(?1,?2,?3,0,0,?4)",params![id,user,label,t])?;
     }
+    tx.execute("INSERT OR IGNORE INTO device_keys(device) VALUES(?1)",[&id])?;
+    tx.execute("DELETE FROM links WHERE account=?1",[user])?;
     tx.execute("UPDATE devices SET session=?1,expiry=?2,last_login=?3,wake=NULL WHERE account=?4 AND id=?5",params![digest(&token),t+LIFE,t,user,id])?;
     tx.commit()?;
     Ok(json!({"token":token,"expires":t+LIFE}))
@@ -52,20 +49,20 @@ pub fn manage(db:&Connection,v:&V,me:&str,dev:&str,primary:bool,t:i64)->Result<V
             }
             Ok(json!({"primary":primary,"list":list}))
         }
-        "link" if primary=>{
-            let (ticket,proof,bundle)=(field(v,"ticket"),field(v,"proof"),field(v,"bundle"));
-            ensure!(valid_secret(ticket)&&valid_secret(proof)&&(100..=512000).contains(&bundle.len()));
-            if db.query_row("SELECT COUNT(*) FROM devices WHERE account=?1",[me],|r|r.get::<_,i64>(0))?>=4{return Ok(err("capacity"))}
-            db.execute("INSERT OR REPLACE INTO links VALUES(?1,?2,?3,?4,?5)",params![me,ticket,proof,bundle,t+300])?;
-            Ok(json!({}))
-        }
-        "cancelLink" if primary=>{db.execute("DELETE FROM links WHERE account=?1",[me])?;Ok(json!({}))}
-        "revoke" if primary=>{
+        "revoke"=>{
             let tx=db.unchecked_transaction()?;
-            if tx.execute("DELETE FROM devices WHERE id=?1 AND account=?2 AND primary_device=0",params![field(v,"id"),me])?!=1{return Ok(err("denied"))}
+            if tx.execute("DELETE FROM devices WHERE id=?1 AND account=?2 AND id<>?3",params![field(v,"id"),me,dev])?!=1{return Ok(err("denied"))}
             tx.execute("DELETE FROM links WHERE account=?1",[me])?;
             tx.commit()?;Ok(json!({}))
         }
         _=>Ok(err("denied"))
     }
+}
+
+pub fn directory(db:&Connection,account:&str)->Result<Vec<V>>{
+    let mut q=db.prepare("SELECT d.id,k.pub FROM devices d JOIN device_keys k ON k.device=d.id WHERE d.account=?1 AND k.pub IS NOT NULL ORDER BY d.id")?;
+    let mut rows=q.query([account])?;
+    let mut out=Vec::new();
+    while let Some(r)=rows.next()?{out.push(json!({"id":r.get::<_,String>(0)?,"pub":r.get::<_,String>(1)?}));}
+    Ok(out)
 }

@@ -71,20 +71,21 @@ impl App{
         if op=="poll"{return devices::poll(db,field(&v,"wake"),t)}
         let tok=field(&v,"token");
         if tok.len()!=64{return Ok(err("session"))}
-        let account=db.query_row("SELECT u.name,u.master,u.until_ts,u.pub,u.share,u.nickname,d.id,d.primary_device FROM users u JOIN devices d ON d.account=u.name WHERE d.session=?1 AND d.expiry>?2",params![digest(tok),t],|r|Ok((r.get::<_,String>(0)?,r.get::<_,bool>(1)?,r.get::<_,i64>(2)?,r.get::<_,Option<String>>(3)?,r.get::<_,String>(4)?,r.get::<_,String>(5)?,r.get::<_,String>(6)?,r.get::<_,bool>(7)?))).optional()?;
+        let account=db.query_row("SELECT u.name,u.master,u.until_ts,k.pub,u.share,u.nickname,d.id,d.primary_device FROM users u JOIN devices d ON d.account=u.name JOIN device_keys k ON d.id=k.device WHERE d.session=?1 AND d.expiry>?2",params![digest(tok),t],|r|Ok((r.get::<_,String>(0)?,r.get::<_,bool>(1)?,r.get::<_,i64>(2)?,r.get::<_,Option<String>>(3)?,r.get::<_,String>(4)?,r.get::<_,String>(5)?,r.get::<_,String>(6)?,r.get::<_,bool>(7)?))).optional()?;
         let Some((me,master,ban,key,share,nick,dev,primary))=account else{return Ok(err("session"))};
         if op=="logout"{db.execute("UPDATE devices SET session=NULL,wake=NULL WHERE id=?1",[&dev])?;return Ok(json!({}))}
         if ban>t{return Ok(blocked(ban))}
-        if op=="unlock"{let ice=std::env::var("EG_ICE_JSON").ok().and_then(|s|serde_json::from_str::<V>(&s).ok()).filter(|v|v.is_array()).unwrap_or_else(||json!([]));return Ok(json!({"ice":ice,"share":share,"pub":key.unwrap_or_default(),"master":master,"nick":nick}))}
+        if op=="unlock"{let ice=std::env::var("EG_ICE_JSON").ok().and_then(|s|serde_json::from_str::<V>(&s).ok()).filter(|v|v.is_array()).unwrap_or_else(||json!([]));return Ok(json!({"device":dev,"ice":ice,"share":share,"pub":key.unwrap_or_default(),"master":master,"nick":nick}))}
         if op=="bind"&&key.is_none(){
             let k=field(&v,"pub");
             if k.len()!=88 || !B64.decode(k).is_ok_and(|b|b.len()==65&&b[0]==4){return Ok(err("key"))}
+            db.execute("UPDATE device_keys SET pub=?1 WHERE device=?2 AND pub IS NULL",params![k,dev])?;
             db.execute("UPDATE users SET pub=?1 WHERE name=?2 AND pub IS NULL",params![k,me])?;
             return Ok(json!({}))
         }
         if key.is_none(){return Ok(err("key"))}
         match op{
-            "devices"|"revoke"|"link"|"cancelLink"|"watch"|"unwatch"=>devices::manage(db,&v,&me,&dev,primary,t),
+            "devices"|"revoke"|"watch"|"unwatch"=>devices::manage(db,&v,&me,&dev,primary,t),
             "group"=>groups::change(db,&v,&me,t),
             "handle"=>{
                 let Some(raw)=v["handle"].as_str() else{return Ok(err("invalid_handle"))};
@@ -124,26 +125,42 @@ impl App{
                 let mut rows=q.query([&me])?;
                 while let Some(r)=rows.next()?{
                     let end:i64=r.get(3)?;
-                    users.push(json!({"user":r.get::<_,String>(0)?,"nick":r.get::<_,String>(1)?,"pub":r.get::<_,String>(2)?,
+                    let account=r.get::<_,String>(0)?;
+                    let keys=devices::directory(db,&account)?;
+                    let first=keys.first().map(|k|field(k,"pub")).unwrap_or_default();
+                    users.push(json!({"user":account,"nick":r.get::<_,String>(1)?,"pub":first,"keys":keys,
                         "handle":r.get::<_,String>(4)?,"ban":if end==PERM{"permanent"}else if end>t{"temporary"}else{""}}));
                 }
-                let mut q=db.prepare("SELECT m.id,m.sender,m.kind,m.dest FROM mail m JOIN delivery d ON m.id=d.envelope WHERE d.device=?1 AND m.expires>?2 ORDER BY (kind='rtc') DESC,m.created,m.rowid LIMIT 1000")?;
+                let mut q=db.prepare("SELECT m.id,m.sender,m.kind,m.dest,w.source,w.wrapped FROM mail m JOIN delivery d ON m.id=d.envelope JOIN wrapped_keys w ON w.envelope=m.id AND w.device=d.device WHERE d.device=?1 AND m.expires>?2 ORDER BY (kind='rtc') DESC,m.created,m.rowid LIMIT 1000")?;
                 let mut rows=q.query(params![dev,t])?;
                 while let Some(r)=rows.next()?{
-                    inbox.push(json!({"id":r.get::<_,String>(0)?,"sender":r.get::<_,String>(1)?,"kind":r.get::<_,String>(2)?,"dest":r.get::<_,String>(3)?}));
+                    inbox.push(json!({"id":r.get::<_,String>(0)?,"sender":r.get::<_,String>(1)?,"kind":r.get::<_,String>(2)?,"dest":r.get::<_,String>(3)?,"source":r.get::<_,String>(4)?,"wrap":r.get::<_,String>(5)?}));
                 }
                 let handle=db.query_row("SELECT handle FROM handles WHERE account=?1",[&me],|r|r.get::<_,String>(0)).optional()?.unwrap_or_default();
-                Ok(json!({"handle":handle,"users":users,"mail":inbox,"rooms":groups::list(db,&me)?,"nick":nick}))
+                Ok(json!({"handle":handle,"own":devices::directory(db,&me)?,"device":dev,"users":users,"mail":inbox,"rooms":groups::list(db,&me)?,"nick":nick}))
             }
             "send"=>{
                 let kind=field(&v,"kind");
                 if !groups::allowed(db,&v,&me,target)?{return Ok(err("stale"))}
+                let mirror=v["mirror"]==true&&matches!(kind,"text"|"file");
+                let mut receivers=devices::directory(db,target)?;
+                if receivers.is_empty(){return Ok(err("unavailable"))}
+                if mirror{receivers.extend(devices::directory(db,&me)?.into_iter().filter(|k|field(k,"id")!=dev));}
+                let Some(wraps)=v["wraps"].as_object() else{return Ok(err("upgrade"))};
+                if receivers.len()!=wraps.len()||receivers.iter().any(|k|
+                    !B64.decode(field(&v["wraps"],field(k,"id"))).is_ok_and(|bytes|bytes.len()==60)){
+                    return Ok(err("stale"))
+                }
                 let body=B64.decode(field(&v,"body"))?;
                 let status=s.send(id,&me,target,kind,t,&body)?;
                 if status!="ok"{return Ok(err(status))}
-                let mirror=v["mirror"]==true&&matches!(kind,"text"|"file");
-                let n=db.execute("INSERT INTO delivery SELECT ?1,id FROM devices WHERE account=?2 OR (?3 AND account=?4 AND id<>?5)",params![id,target,mirror,me,dev])?;
-                if n==0{s.ack(id,target)?;return Ok(err("unavailable"))}
+                let tx=db.unchecked_transaction()?;
+                for receiver in receivers{
+                    let dest=field(&receiver,"id");
+                    tx.execute("INSERT INTO delivery VALUES(?1,?2)",params![id,dest])?;
+                    tx.execute("INSERT INTO wrapped_keys VALUES(?1,?2,?3,?4)",params![id,dest,dev,field(&v["wraps"],dest)])?;
+                }
+                tx.commit()?;
                 Ok(json!({}))
             }
             "fetch"|"ack"=>{
@@ -203,7 +220,7 @@ mod tests{
         let mut app=App{store:Store::open(tmp.path()).unwrap(),minute:0,attempts:0,dummy:hash("unused").unwrap()};
         let a=create(&app.store,"admin",true).unwrap();
         assert!(create(&app.store,"second",true).is_err());
-        let login=|a:&V|json!({"op":"login","proof":hex::encode(random()),"user":a["user"],"pass":a["pass"]});
+        let login=|a:&V|json!({"op":"login","api":6,"proof":hex::encode(random()),"user":a["user"],"pass":a["pass"]});
         let access=app.run(login(&a),100).unwrap();
         let tok=&access["token"];
         let mut pk=[1u8;65];pk[0]=4;

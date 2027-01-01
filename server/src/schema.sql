@@ -39,6 +39,17 @@ CREATE TABLE IF NOT EXISTS delivery(
  PRIMARY KEY(device,envelope)
 );
 CREATE INDEX IF NOT EXISTS by_envelope ON delivery(envelope);
+-- Each installation owns an independent public key. No private identity bundles.
+CREATE TABLE IF NOT EXISTS device_keys(
+ device TEXT PRIMARY KEY REFERENCES devices(id) ON DELETE CASCADE,
+ pub TEXT UNIQUE
+);
+CREATE TABLE IF NOT EXISTS wrapped_keys(
+ envelope TEXT REFERENCES mail(id) ON DELETE CASCADE,
+ device TEXT REFERENCES devices(id) ON DELETE CASCADE,
+ source TEXT NOT NULL, wrapped TEXT NOT NULL,
+ PRIMARY KEY(envelope,device)
+);
 CREATE TABLE IF NOT EXISTS groups_live(
  id TEXT PRIMARY KEY, owner TEXT REFERENCES users(name), revision INTEGER NOT NULL, spec TEXT NOT NULL
 );

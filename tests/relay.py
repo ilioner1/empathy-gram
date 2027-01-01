@@ -20,8 +20,12 @@ def call(op, token=None, **args):
         return json.load(res)
 
 
+def wraps(token):
+    return {d["id"]:base64.b64encode(secrets.token_bytes(60)).decode() for d in call("sync",token)["own"]}
+
+
 def bind(creds):
-    tok = call("login", proof=secrets.token_hex(32), **creds)["token"]
+    tok = call("login", api=6, proof=secrets.token_hex(32), **creds)["token"]
     pub = base64.b64encode(b"\x04"+secrets.token_bytes(64)).decode()
     assert not call("bind",tok,pub=pub)
     assert call("unlock",tok)["pub"] == pub
@@ -90,7 +94,7 @@ with tempfile.TemporaryDirectory(dir="/dev/shm") as home:
         for kind in ["text","file","ask","history","missing"]:
             mid = secrets.token_hex(16)
             data = base64.b64encode(secrets.token_bytes(128)).decode()
-            assert not call("send",a,target=user["user"],kind=kind,id=mid,body=data)
+            assert not call("send",a,target=user["user"],kind=kind,id=mid,body=data,wraps=wraps(b))
             assert call("fetch",a,id=mid)=={"error":"gone"}
             assert call("sync",b)["mail"][0]["id"]==mid
             assert call("fetch",b,id=mid)["body"]==data
@@ -101,18 +105,18 @@ with tempfile.TemporaryDirectory(dir="/dev/shm") as home:
         import hashlib
         digest=lambda s:hashlib.sha256(s.encode()).hexdigest()
         proof=secrets.token_hex(32)
-        ticket=secrets.token_hex(32)
-        assert call("login",proof=proof,**user)=={"error":"device"}
-        assert not call("link",b,ticket=ticket,proof=digest(proof),bundle="X"*120)
-        assert call("login",ticket=ticket,**user)["bundle"]=="X"*120
-        b2=call("login",proof=proof,**user)["token"]
-        assert call("login",ticket=ticket,**user)=={"error":"pair"}
-        assert call("link",b2,ticket=ticket,proof=digest(proof),bundle="X"*120)=={"error":"denied"}
+        wrong={**user,"pass":"wrong"}
+        assert call("login",api=6,proof=proof,**wrong)=={"error":"auth"}
+        b2=call("login",api=6,proof=proof,**user)["token"]
+        assert call("unlock",b2)["pub"]==""
+        assert not call("bind",b2,pub=base64.b64encode(b"\x04"+secrets.token_bytes(64)).decode())
+        assert len(wraps(b))==2
+        assert call("link",b2)=={"error":"denied"}
         wake=call("watch",b2)["wake"]
         assert call("sync",wake)=={"error":"session"}
         for kind in ["text","rtc","file"]:
             mid=secrets.token_hex(16)
-            assert not call("send",a,target=user["user"],kind=kind,id=mid,body=data)
+            assert not call("send",a,target=user["user"],kind=kind,id=mid,body=data,wraps=wraps(b))
             assert call("poll",wake=wake)["call"]==(kind=="rtc")
             assert not call("ack",b,id=mid)
             assert call("fetch",b,id=mid)=={"error":"gone"}
@@ -121,7 +125,14 @@ with tempfile.TemporaryDirectory(dir="/dev/shm") as home:
         assert not call("revoke",b,id=digest(proof))
         assert call("unlock",b2)=={"error":"session"}
         assert call("poll",wake=wake)=={"error":"session"}
-        assert call("login",proof=proof,**user)=={"error":"device"}
+        assert len(wraps(b))==1
+        assert call("login",proof=proof,**user)=={"error":"upgrade"}
+        fresh=bind(admin)
+        assert call("unlock",fresh)["master"]
+        assert len(wraps(fresh))==2
+        assert not call("revoke",fresh,id=call("unlock",a)["device"])
+        assert call("unlock",a)=={"error":"session"}
+        a=fresh
         room="r:"+secrets.token_hex(16)
         members=[admin["user"],user["user"]]
         group=lambda tok,act,rev,**kw:call("group",tok,action=act,room=room,revision=rev,**kw)
