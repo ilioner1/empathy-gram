@@ -89,7 +89,12 @@ jobs:
           gradle --no-daemon -p android :app:assembleDebugAndroidTest
           sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
           "$sdk/sdkmanager" "emulator" "system-images;android-34;google_apis;x86_64" >/dev/null
-          echo no | "$sdk/avdmanager" create avd --name eg -k 'system-images;android-34;google_apis;x86_64' -f
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          "$sdk/avdmanager" create avd -n eg -d pixel_5 -p "$ANDROID_AVD_HOME/eg.avd" -k 'system-images;android-34;google_apis;x86_64' -f <<< no
+          test -s "$ANDROID_AVD_HOME/eg.avd/config.ini"
+          printf 'avd.ini.encoding=UTF-8\npath=%s/eg.avd\ntarget=android-34\n' "$ANDROID_AVD_HOME" > "$ANDROID_AVD_HOME/eg.ini"
+          "$ANDROID_HOME/emulator/emulator" -list-avds | grep -Fx eg
           if [[ -e /dev/kvm && ! -w /dev/kvm ]]; then
             sudo chown "$(id -u)" /dev/kvm
           fi
@@ -107,6 +112,6 @@ jobs:
           adb logcat -c
           timeout 110 adb shell am instrument -w org.empathy.gram.preview4.test/org.empathy.gram.MediaCheck | tee /tmp/media-check
           if ! grep -q 'ice=true audio=true video=true' /tmp/media-check; then
-            adb logcat -d -t 3200 | grep -Ei 'AndroidRuntime|webrtc|empathy.gram|crash' | tail -80
+            adb logcat -d -t 8000 | grep -Ei 'AndroidRuntime|webrtc|empathy.gram|crash|MediaCheck|FATAL' | tail -280
             exit 1
           fi

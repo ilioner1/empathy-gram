@@ -15,7 +15,11 @@ public class MediaCheck extends Instrumentation {
     class End extends Calls {
         End other;String who;
         End(String key){super(screen);who=key;}
+        @Override void finish(boolean send,String reason){
+            android.util.Log.i("MediaCheck",who+" ended "+reason);super.finish(send,reason);
+        }
         @Override void tell(String type,String sdp){
+            android.util.Log.i("MediaCheck",who+" "+type);
             String key=id,recipient=remoteInstance;
             screen.ui.post(()->{
                 try{
