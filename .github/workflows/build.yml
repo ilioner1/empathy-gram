@@ -24,6 +24,7 @@ jobs:
       - name: Test the HTTP relay with two temporary accounts
         run: |
           bash -n deploy/install.sh
+          bash -n deploy/upgrade-04.sh
           bash -n deploy/smoke.sh
           python3 tests/relay.py
           sha256sum target/release/empathy-gram
@@ -73,6 +74,13 @@ jobs:
           cargo build -p empathy-gram --locked
           EG_ANDROID_INTEGRATION=1 python3 tests/relay.py
           grep -q 'tests="1" skipped="0" failures="0" errors="0"' android/app/build/test-results/testDebugUnitTest/TEST-org.empathy.gram.LiveTest.xml
+      - name: Preview synthetic test screens for review
+        if: always()
+        run: |
+          for f in android/app/build/frames/*.jpg; do
+            test -f "$f" || continue
+            echo "sample-$(basename "$f") $(base64 -w0 "$f")"
+          done
       - uses: actions/upload-artifact@v4
         if: always()
         with:

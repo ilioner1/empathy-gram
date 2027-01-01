@@ -34,6 +34,11 @@ public class PhoneTest {
         root.setAlpha(1);a.stage.setAlpha(1);a.stage.setTranslationX(0);root.draw(new Canvas(bmp));
         File dir=new File(System.getProperty("eg.frames"));dir.mkdirs();
         try(FileOutputStream out=new FileOutputStream(new File(dir,key+".png"))){bmp.compress(Bitmap.CompressFormat.PNG,100,out);}
+        if(Arrays.asList("dialogs","chat","settings","english","profile","login").contains(key)){
+            Bitmap small=Bitmap.createScaledBitmap(bmp,314,680,true);
+            try(FileOutputStream out=new FileOutputStream(new File(dir,key+".jpg"))){small.compress(Bitmap.CompressFormat.JPEG,82,out);}
+            small.recycle();
+        }
         bmp.recycle();
     }
     @Test public void fullGroup() throws Exception {
