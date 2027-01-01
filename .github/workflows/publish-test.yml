@@ -1,0 +1,46 @@
+name: Publish tested Empathy Gram 0.1.0
+on:
+  push:
+    branches: [publish-v0.1.0-test]
+    paths: ['.github/workflows/publish-test.yml']
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    if: github.repository == 'ilioner1/empathy-gram'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Publish only the two verified files from build 53136080918
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ilioner1/empathy-gram
+        run: |
+          set -euo pipefail
+          api="repos/$GH_REPO/actions/artifacts"
+          apk=Empathy-Gram-0.1.0-test.apk
+          server=empathy-gram-linux-x86_64.zip
+          gh api "$api/18399598593/zip" > android.zip
+          gh api "$api/18400740861/zip" > "$server"
+          unzip -p android.zip app-debug.apk > "$apk"
+          cat > sums <<'SUMS'
+          00024434ed93bb1a5d5830e66bc64c3b5bf6727b1e10aeb28cf2310d8bc85b5f  Empathy-Gram-0.1.0-test.apk
+          895792b6af8bdc8cc2d1783a1189b4e5e699a8c8aff4b189ac250cc57ce13114  empathy-gram-linux-x86_64.zip
+          SUMS
+          sha256sum -c sums
+          cat > notes.md <<'NOTES'
+          **این نسخه برای آزمایش با دادهٔ ساختگی است. برای گفت‌وگوهای حساس استفاده نکنید.** پروتکل امنیتی هنوز ممیزی مستقل نشده و برنامه روی دو گوشی واقعی آزمایش نشده است.
+
+          - **اندروید ۱۰ به بالا** — فایل APK با امضای آزمایشی برای arm64 و x86_64
+          - **سرور لینوکس x86_64** — بستهٔ ZIP شامل فایل اجرایی، اسکریپت نصب و راهنمای فارسی
+
+          [راهنمای نصب](https://github.com/ilioner1/empathy-gram/blob/a9eaa58272a511d0939b82c2a063cc01c30e2a7e/README.md) · [نتیجهٔ ساخت و تست‌ها](https://github.com/ilioner1/empathy-gram/actions/runs/53136080918)
+
+          ### SHA-256
+          NOTES
+          echo '```text' >> notes.md
+          cat sums >> notes.md
+          echo '```' >> notes.md
+          gh release create v0.1.0-test --target a9eaa58272a511d0939b82c2a063cc01c30e2a7e --prerelease --title 'Empathy Gram 0.1.0 — نسخهٔ آزمایشی' --notes-file notes.md "$apk" "$server"
+          gh release view v0.1.0-test --json url,isDraft,isPrerelease,assets --jq '{url,isDraft,isPrerelease,downloads:[.assets[]|{name,url,size,digest}]}'
