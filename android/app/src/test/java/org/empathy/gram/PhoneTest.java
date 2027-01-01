@@ -127,6 +127,14 @@ public class PhoneTest {
         frame("story");a.dismiss();
         a.wallpaper=a.renderPattern();
         a.peer=B;a.showChat("");assertNotNull(a.composer);
+        a.open=true;a.active=true;
+        String sid=Box.id(),origin=Box.id();
+        a.calls.signal(B,obj("sid",sid,"origin",origin,"type","offer","sdp","mock","from",B,"at",System.currentTimeMillis()));
+        assertTrue(a.calls.busy());assertTrue(a.calls.panel.isShowing());
+        a.calls.signal(B,obj("sid",sid,"origin",Box.id(),"type","end","from",B,"at",System.currentTimeMillis()));
+        assertTrue(a.calls.busy());
+        a.calls.signal(B,obj("sid",sid,"origin",origin,"recipient",Box.id(),"type","picked","from",B,"at",System.currentTimeMillis()));
+        assertFalse(a.calls.busy());a.open=false;
         String mid=Box.id();
         a.client.accept(B,"text",mid,obj("from",B,"text","سلام، عکس‌های سفر رو دیدی؟","at",10000));
         a.client.save(Box.id(),B,"text",obj("from",A,"text","آره، خیلی خوب شدن!","quote","سلام، عکس‌های سفر رو دیدی؟","at",20000,"seen",true));

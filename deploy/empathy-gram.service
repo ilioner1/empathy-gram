@@ -9,6 +9,7 @@ Group=empathy-gram
 StateDirectory=empathy-gram
 StateDirectoryMode=0700
 Environment=EG_DATA=/var/lib/empathy-gram
+EnvironmentFile=-/etc/empathy-gram-ice.env
 ExecStart=/usr/local/bin/empathy-gram serve
 Restart=on-failure
 RestartSec=5

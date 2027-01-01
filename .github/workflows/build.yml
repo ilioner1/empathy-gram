@@ -91,7 +91,7 @@ jobs:
           "$sdk/sdkmanager" "emulator" "system-images;android-34;google_apis;x86_64" >/dev/null
           echo no | "$sdk/avdmanager" create avd --name eg -k 'system-images;android-34;google_apis;x86_64' -f
           if [[ -e /dev/kvm && ! -w /dev/kvm ]]; then
-            sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+            sudo chown "$(id -u)" /dev/kvm
           fi
           "$ANDROID_HOME/emulator/emulator" -avd eg -no-window -no-snapshot -no-boot-anim -gpu swiftshader_indirect -noaudio -memory 3072 >/tmp/avd.log 2>&1 &
           pid=$!
@@ -107,6 +107,6 @@ jobs:
           adb logcat -c
           timeout 110 adb shell am instrument -w org.empathy.gram.preview4.test/org.empathy.gram.MediaCheck | tee /tmp/media-check
           if ! grep -q 'ice=true audio=true video=true' /tmp/media-check; then
-            adb logcat -d -t 1200 | grep -Ei 'AndroidRuntime|webrtc|empathy.gram|crash' | tail -80
+            adb logcat -d -t 3200 | grep -Ei 'AndroidRuntime|webrtc|empathy.gram|crash' | tail -80
             exit 1
           fi

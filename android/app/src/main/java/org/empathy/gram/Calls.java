@@ -13,7 +13,8 @@ import static org.empathy.gram.Client.obj;
 // Foreground one-to-one calls. Only encrypted session descriptions traverse the inbox.
 class Calls {
     final Main a;
-    String peer,id,offer;
+    String peer,id,offer,remoteInstance="";
+    final String instance=Box.id();
     boolean video,connected,localSent,answering,muted,front=true;
     long started;
     Dialog panel;TextView status;
@@ -28,31 +29,39 @@ class Calls {
     boolean busy(){return id!=null;}
     void onUi(String sid,Runnable task){a.ui.post(()->{if(sid.equals(id)&&a.open)task.run();});}
     void tell(String type,String sdp){
-        String sid=id,to=peer;boolean v=video;
+        String sid=id,to=peer,recipient=remoteInstance;boolean v=video;
         if(sid==null||a.worker.isShutdown())return;
         int gen=a.generation;
         a.worker.execute(()->{
             if(gen!=a.generation)return;
-            try{a.client.push(to,"rtc",obj("from",a.me,"sid",sid,"type",type,"video",v,"sdp",sdp,"at",System.currentTimeMillis()));}
+            try{a.client.push(to,"rtc",obj("from",a.me,"origin",instance,"recipient",recipient,"sid",sid,"type",type,"video",v,"sdp",sdp,"at",System.currentTimeMillis()));}
             catch(Exception e){onUi(sid,()->finish(false,"خطا در برقراری تماس"));}
         });
     }
     void begin(String person,boolean withVideo){
         if(busy()||!a.open||!a.trusted.contains(person)||!a.ban(person).isEmpty())return;
-        peer=person;video=withVideo;id=Box.id();offer=null;answering=false;startClock();permit();
+        remoteInstance="";peer=person;video=withVideo;id=Box.id();offer=null;answering=false;startClock();permit();
     }
     void signal(String person,JSONObject msg){
         if(!a.open||!a.active||!person.equals(msg.optString("from")))return;
         String sid=msg.optString("sid"),type=msg.optString("type"),sdp=msg.optString("sdp");
+        String origin=msg.optString("origin"),recipient=msg.optString("recipient");
+        if(!Client.valid(origin))return;
+        if(!recipient.isEmpty()&&!instance.equals(recipient)){
+            if("picked".equals(type)&&sid.equals(id)&&person.equals(peer)&&answering&&origin.equals(remoteInstance))finish(false,"روی گوشی دیگر پاسخ داده شد");
+            return;
+        }
         long age=System.currentTimeMillis()-msg.optLong("at");
         if(!Client.valid(sid)||age< -30000||age>90000||sdp.length()>120000)return;
         if(type.equals("offer")){
             if(busy()||age>60000||sdp.isEmpty())return;
-            id=sid;peer=person;video=msg.optBoolean("video");answering=true;offer=sdp;
+            id=sid;remoteInstance=origin;peer=person;video=msg.optBoolean("video");answering=true;offer=sdp;
             startClock();show(true);
         }else if(sid.equals(id)&&person.equals(peer)){
+            if(!remoteInstance.isEmpty()&&!origin.equals(remoteInstance))return;
             if(type.equals("end"))finish(false,"تماس پایان یافت");
             else if(type.equals("answer")&&!answering&&pc!=null&&pc.getRemoteDescription()==null&&!sdp.isEmpty()){
+                remoteInstance=origin;tell("picked","");
                 pc.setRemoteDescription(new Step(sid),new SessionDescription(SessionDescription.Type.ANSWER,sdp));
             }
         }

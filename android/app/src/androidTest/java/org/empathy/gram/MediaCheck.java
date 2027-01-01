@@ -16,10 +16,10 @@ public class MediaCheck extends Instrumentation {
         End other;String who;
         End(String key){super(screen);who=key;}
         @Override void tell(String type,String sdp){
-            String key=id;
+            String key=id,recipient=remoteInstance;
             screen.ui.post(()->{
                 try{
-                    other.signal(who,Client.obj("sid",key,"type",type,"from",who,"video",true,"sdp",sdp,"at",System.currentTimeMillis()));
+                    other.signal(who,Client.obj("origin",instance,"recipient",recipient,"sid",key,"type",type,"from",who,"video",true,"sdp",sdp,"at",System.currentTimeMillis()));
                     if("offer".equals(type)&&other.busy())other.permit();
                 }catch(Exception ex){throw new RuntimeException(ex);}
             });
@@ -45,8 +45,8 @@ public class MediaCheck extends Instrumentation {
                     Map<String,Object> fields=stat.getMembers();
                     String kind=String.valueOf(fields.get("kind"));
                     Object packets=fields.get("packetsReceived"),decoded=fields.get("framesDecoded");
-                    if("audio".equals(kind)&&packets instanceof Number&&((Number)packets).longValue()>0)audio.set(true);
-                    if("video".equals(kind)&&decoded instanceof Number&&((Number)decoded).longValue()>0)video.set(true);
+                    if("audio".equals(kind)&&packets instanceof Number&&((Number)packets).longValue()>0)MediaCheck.this.audio.set(true);
+                    if("video".equals(kind)&&decoded instanceof Number&&((Number)decoded).longValue()>0)MediaCheck.this.video.set(true);
                 }
             });
         }

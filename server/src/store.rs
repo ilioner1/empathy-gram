@@ -45,6 +45,8 @@ impl Store{
     }
     pub fn collect(&self,now:i64)->Result<()>{
         self.db.execute("DELETE FROM links WHERE expiry<=?1",[now])?;
+        // A revocation can remove the final delivery record while the account still exists.
+        self.db.execute("UPDATE mail SET expires=?1 WHERE expires>?1 AND NOT EXISTS (SELECT 1 FROM delivery WHERE envelope=mail.id) AND EXISTS (SELECT 1 FROM devices WHERE account=mail.dest)",[now])?;
         self.db.execute("UPDATE devices SET session=NULL,wake=NULL WHERE expiry<=?1 AND session IS NOT NULL",[now])?;
         self.db.execute("UPDATE users SET token=NULL WHERE token IS NOT NULL AND expires<=?1",[now])?;
         self.db.execute("DELETE FROM mail WHERE expires<=?1 AND kind!='file'",[now])?;
