@@ -1,0 +1,16 @@
+chat.example.org {
+    @relay {
+        path /v1
+        method POST
+    }
+    handle @relay {
+        request_body {
+            max_size 4300000
+        }
+        header Cache-Control "no-store"
+        reverse_proxy 127.0.0.1:8787
+    }
+    handle {
+        respond 404
+    }
+}
