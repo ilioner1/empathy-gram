@@ -55,6 +55,26 @@ with tempfile.TemporaryDirectory(dir="/dev/shm") as home:
         a = bind(admin)
         user = call("create",a,nick="Test")
         b = bind(user)
+        # Reproduce the 0.4 schema inside the temporary fixture. Verify both logins survive.
+        import sqlite3
+        proc.terminate()
+        proc.wait(timeout=10)
+        before=sqlite3.connect(os.path.join(home,"eg.sqlite"))
+        assert before.execute("SELECT COUNT(*) FROM handles").fetchone()==(0,)
+        before.execute("DROP TABLE handles")
+        before.commit()
+        before.close()
+        proc=subprocess.Popen([binary,"serve"],env=env)
+        for attempt in range(100):
+            try:
+                assert call("unlock",a)["master"] is True
+                assert call("sync",b)["handle"]==""
+                break
+            except OSError:
+                time.sleep(.1)
+        else:
+            raise RuntimeError("upgrade test relay failed to start")
+        print("0.4 upgrade retained both sessions and master")
         assert call("handle",a,handle="@Alice_23")=={"handle":"alice_23"}
         assert call("handle",b,handle="alice_23")=={"error":"taken"}
         for bad in ["@", "124z", "a" * 33, "a b!", "ADMIN", "xx"]:

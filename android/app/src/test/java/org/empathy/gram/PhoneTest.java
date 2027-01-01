@@ -125,10 +125,10 @@ public class PhoneTest {
         }
         a.feed=a.client.stories.feed();
         assertEquals(4,a.feed.size());
-        a.myHandle="ali_gram";a.users.get(B).put("handle","sara_91");
+        GlassTabView.preload(a.getApplicationContext());a.myHandle="ali_gram";a.users.get(B).put("handle","sara_91");
         a.home();assertTrue(a.adapter.getItemCount()>7);frame("dialogs");
         a.filter="@SARA_91";a.fillHome();assertEquals(Collections.singletonList(B),a.adapter.keys);a.filter="";
-        a.profilePage();frame("profile");
+        a.profilePage();frame("profile");a.editHandle();assertNotNull(a.dialog.findViewById(android.R.id.content).findViewWithTag("handleField"));a.dismiss();
         Lang.change(a);a.home();frame("english");assertEquals(View.LAYOUT_DIRECTION_LTR,a.root.getLayoutDirection());
         Lang.change(a);a.home();
         a.settings();frame("settings");a.dismiss();

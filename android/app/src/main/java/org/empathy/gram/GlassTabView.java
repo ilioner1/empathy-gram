@@ -11,6 +11,14 @@ import com.airbnb.lottie.*;
 import com.airbnb.lottie.model.KeyPath;
 import com.airbnb.lottie.value.LottieValueCallback;
 final class GlassTabView extends FrameLayout implements MainTabsLayout.Tab {
+    private static final java.util.concurrent.ConcurrentMap<Integer,LottieComposition> animations=new java.util.concurrent.ConcurrentHashMap<>();
+    static void preload(Context context){
+        for(int res:new int[]{R.raw.tab_chats,R.raw.tab_contacts,R.raw.tab_calls,R.raw.tab_settings}){
+            if(animations.containsKey(res))continue;
+            LottieComposition c=LottieCompositionFactory.fromRawResSync(context,res).getValue();
+            if(c!=null)animations.put(res,c);
+        }
+    }
     final TextView textView;
     final LottieAnimationView imageView;
     final TextPaint defaultTextPaint;
@@ -25,7 +33,15 @@ final class GlassTabView extends FrameLayout implements MainTabsLayout.Tab {
         if(raw!=0){
             imageView=new LottieAnimationView(a);
             imageView.addLottieOnCompositionLoadedListener(c->updateColor());
-            imageView.setAnimation(raw);imageView.setProgress(0);addView(imageView,iconParams);
+            LottieComposition ready=animations.get(raw);
+            if(ready!=null)imageView.setComposition(ready);
+            else{
+                ImageView fallback=a.icon(raw==R.raw.tab_contacts?"user":raw==R.raw.tab_calls?"phone":raw==R.raw.tab_settings?"settings":"reply",name,normal,null);
+                a.pad(fallback,1,1);addView(fallback,iconParams);
+                imageView.addLottieOnCompositionLoadedListener(c->fallback.setVisibility(GONE));
+                imageView.setAnimation(raw);
+            }
+            imageView.setProgress(0);addView(imageView,iconParams);
         }else{imageView=null;addView(a.avatar(a.me,a.myName,24),iconParams);}
         LayoutParams lp=new LayoutParams(-1,dp(19),Gravity.BOTTOM);lp.bottomMargin=dp(3);addView(textView,lp);
         setContentDescription(name);setFocusable(true);

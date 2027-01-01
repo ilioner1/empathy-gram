@@ -179,6 +179,7 @@ public class Main extends MediaKit {
     }
     @Override public void onCreate(Bundle state){
         super.onCreate(state);
+        worker.execute(()->GlassTabView.preload(getApplicationContext()));
         Lang.init(this);client=new Client(this);resumeOnLaunch=client.prefs.contains("session");client.incoming=(p,msg)->{int g=generation;ui.post(()->{if(generation==g)calls.signal(p,msg);});};colors(autoDark());
         login("");
     }
@@ -219,7 +220,7 @@ public class Main extends MediaKit {
         if(!search.isEmpty()){search="";last="";refresh();return;}
         if(!peer.isEmpty()){go("");return;}
         if(tab!=0||nav!=0||!filter.isEmpty()){tab=0;filter="";home();return;}
-        lock("");
+        moveTaskToBack(true);
     }
     void lock(String why){
         waiting.clear();dock=null;directory=null;adapter=null;nav=0;myHandle="";resumeOnLaunch=false;calls.finish(false,"");Alerts.visible=false;pairCode=null;generation++;open=false;posting=false;polling=false;password=null;client.stopped=true;
@@ -402,9 +403,11 @@ public class Main extends MediaKit {
                         if(nav<=2){if(directory==null)home();else fillHome();}
                     }else if(target.equals("bot"))admin();
                     else{
+                        boolean redraw=first||changed||composer==null||!allowed(target);
+                        boolean messagesChanged=redraw||!shown.toString().equals(list.toString());
                         shown=list;
-                        if(first||changed||composer==null||!allowed(target))showChat(draft);
-                        paintMessages(first);
+                        if(redraw)showChat(draft);
+                        if(messagesChanged)paintMessages(first);
                     }
                 }
                 if(!status.isEmpty())notice(status,false);
@@ -425,7 +428,8 @@ public class Main extends MediaKit {
         String h=key.equals(me)?myHandle:users.containsKey(key)?users.get(key).optString("handle"):"";
         return h.isEmpty()?"":"@"+h;
     }
-    String contactId(String key){return tag(key).isEmpty()?key:tag(key);}
+    String isolated(String id){return "\u2066"+id+"\u2069";}
+    String contactId(String key){return tag(key).isEmpty()?key:isolated(tag(key));}
     boolean matches(String k,String query){
         String term=query.trim().toLowerCase(Locale.ROOT);
         if(term.startsWith("@"))return !k.equals(me)&&users.containsKey(k)&&tag(k).toLowerCase(Locale.ROOT).startsWith(term);
@@ -529,6 +533,7 @@ public class Main extends MediaKit {
     void directoryPage(int index){
         nav=index;showingSearch=false;lookup=null;
         page(index==0?"Empathy Gram":index==1?Lang.t(94):Lang.t(95),"","menu",this::menu,null);
+        title.setGravity(Gravity.CENTER);
         head.addView(icon("search",Lang.t(98),accent,this::inlineSearch));
         if(nav==0){
             LinearLayout tabs=box(true);tabs.setBackgroundColor(paper);pad(tabs,5,0);
@@ -543,13 +548,23 @@ public class Main extends MediaKit {
             root.addView(tabs,1,new LinearLayout.LayoutParams(-1,-2));
         }
         directory=new RecyclerView(this);directory.setLayoutManager(new LinearLayoutManager(this));
-        directory.setClipToPadding(false);directory.setPadding(0,0,0,d(98));directory.setItemViewCacheSize(12);
+        directory.setClipToPadding(false);directory.setPadding(0,0,0,d(nav==0?152:98));directory.setItemViewCacheSize(12);
         adapter=new DialogRows();directory.setAdapter(adapter);stage.addView(directory,-1,-1);
         if(nav==0){
             ImageView fab=icon("compose",Lang.t(104),W,this::compose);
             fab.setBackground(gradient(0xff43b5fb,0xff1789ef,32));fab.setElevation(d(5));pad(fab,15,15);
             FrameLayout.LayoutParams pos=new FrameLayout.LayoutParams(d(56),d(56),Gravity.END|Gravity.BOTTOM);
             pos.bottomMargin=d(88);pos.setMarginEnd(d(16));stage.addView(fab,pos);
+            directory.addOnScrollListener(new RecyclerView.OnScrollListener(){
+                boolean hidden;
+                @Override public void onScrolled(RecyclerView v,int x,int y){
+                    if(Math.abs(y)<d(1))return;
+                    boolean hide=y>0&&v.canScrollVertically(1);
+                    if(hide==hidden)return;hidden=hide;fab.setEnabled(!hide);
+                    fab.animate().translationY(hide?d(154):0).alpha(hide?0:1).setDuration(210)
+                       .setInterpolator(CubicBezierInterpolator.EASE_OUT_QUINT).start();
+                }
+            });
         }else inlineSearch(false);
         fillHome();bottom();
     }
@@ -630,7 +645,7 @@ public class Main extends MediaKit {
             k.equals(me)?Lang.t(111):rooms.containsKey(k)?Client.members(rooms.get(k)).size()+Lang.t(112):
             users.get(k).optString("pub").isEmpty()?Lang.t(113):trusted.contains(k)?Lang.t(114):Lang.t(79);
         if(!admin&&lastMessage!=null&&!client.prefs.getBoolean(scope+"/previews",true))second=Lang.t(115);
-        if(!tag(k).isEmpty()&&(admin||lastMessage==null||!filter.isEmpty()||nav==1||nav==2))second=tag(k)+(admin?"  •  "+k:"");
+        if(!k.equals(me)&&!tag(k).isEmpty()&&(admin||lastMessage==null||!filter.isEmpty()||nav==1||nav==2))second=tag(k)+(admin?"  •  "+k:"");
         TextView preview=text(second,k.equals("bot")?accent:soft,14);single(preview);add(lines,preview,5);
         LinearLayout tail=box(false);tail.setGravity(Gravity.CENTER);
         if(lastMessage!=null&&!admin)tail.addView(text(time(lastMessage.optLong("at")),soft,12));
@@ -712,7 +727,7 @@ public class Main extends MediaKit {
         hero.addView(avatar(me,myName,92),d(92),d(92));
         TextView nick=bold(myName,ink,24);nick.setGravity(Gravity.CENTER);add(hero,nick,10);
         TextView label=center(myHandle.isEmpty()?Lang.t(127):tag(me),accent,16);
-        action(label,this::editHandle);hero.addView(label,-1,-2);hero.addView(text(client.host,soft,14));list.addView(hero,-1,-2);
+        action(label,this::editHandle);hero.addView(label,-1,-2);TextView hostname=center(client.host,soft,14);pad(hostname,8,2);hero.addView(hostname,-1,-2);list.addView(hero,-1,-2);
         if(!myHandle.isEmpty())option(list,"copy",Lang.t(128),()->copyHandle(tag(me)));
         option(list,"user",Lang.t(129),this::editHandle);
         option(list,"photo",Lang.t(130),this::storyMenu);
@@ -726,7 +741,7 @@ public class Main extends MediaKit {
         option(list,"language",Lang.t(132),()->changeLanguage(true));
         LinearLayout profile=box(true);profile.addView(avatar(me,myName,56),d(56),d(56));
         LinearLayout labels=box(false);pad(labels,12,4);labels.addView(bold(myName,ink,18));labels.addView(text(client.host,soft,14));fill(profile,labels);add(list,profile,3);
-        option(list,"user",myHandle.isEmpty()?Lang.t(127):Lang.t(133)+tag(me),this::editHandle);
+        option(list,"user",myHandle.isEmpty()?Lang.t(127):Lang.t(133)+isolated(tag(me)),this::editHandle);
         option(list,"user",Lang.t(134),()->{
             EditText field=input(Lang.t(135));field.setText(myName);field.setSelection(field.length());
             prompt(new AlertDialog.Builder(this).setTitle(Lang.t(136)).setView(field)
@@ -949,7 +964,7 @@ public class Main extends MediaKit {
         LinearLayout list=sheet(Lang.t(104));
         option(list,"group",Lang.t(155),()->newRoom(false));option(list,"channel",Lang.t(156),()->newRoom(true));
         if(master)option(list,"user",Lang.t(187),this::createAccount);
-        for(String k:users.keySet())option(list,"user",name(k)+"  "+tag(k)+(trusted.contains(k)?"":Lang.t(188)),()->visit(k));
+        for(String k:users.keySet())option(list,"user",name(k)+"  "+isolated(tag(k))+(trusted.contains(k)?"":Lang.t(188)),()->visit(k));
     }
     void newRoom(boolean channel){
         dismiss();hideKeys();
@@ -1132,7 +1147,7 @@ public class Main extends MediaKit {
     void clearQuote(){edited=quote=replyId="";showQuote();}
     void details(){
         String p=peer;LinearLayout list=sheet(name(p));add(list,center(subtitle(p),soft,14),0);
-        if(!tag(p).isEmpty())option(list,"copy",tag(p),()->copyHandle(tag(p)));
+        if(!p.equals(me)&&!tag(p).isEmpty())option(list,"copy",tag(p),()->copyHandle(tag(p)));
         option(list,"photo",Lang.t(232),this::gallery);
         if(users.containsKey(p)){
             option(list,"reply",Lang.t(233),()->task(()->{
@@ -1255,13 +1270,14 @@ public class Main extends MediaKit {
             action(more,()->{limit+=60;refresh();});rows.addView(more,-1,-2);
         }
         String day="";
+        SimpleDateFormat dayFormat=new SimpleDateFormat("EEE  d MMM",Lang.locale());
         if(shown.isEmpty()){
             TextView empty=center(search.isEmpty()?Lang.t(256):Lang.t(257),W,15);
             empty.setBackground(shape(0x88456873,20));
             LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-2,-2);lp.gravity=Gravity.CENTER_HORIZONTAL;lp.bottomMargin=d(55);rows.addView(empty,lp);
         }
         for(JSONObject m:shown){
-            String date=new SimpleDateFormat("EEE  d MMM",Lang.locale()).format(new Date(m.optLong("at")));
+            String date=dayFormat.format(new Date(m.optLong("at")));
             if(!date.equals(day)){
                 TextView pill=center(date,W,12);pill.setBackground(shape(0x84475e65,18));pad(pill,14,4);
                 LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-2,-2);lp.setMargins(0,d(9),0,d(7));lp.gravity=Gravity.CENTER_HORIZONTAL;
