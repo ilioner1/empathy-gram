@@ -27,7 +27,9 @@ fn credential(n:usize)->String{
     let mut b:Vec<u8>=sets.iter().map(|s|*s.choose(&mut OsRng).unwrap()).collect();
     while b.len()<n{b.push(pool[OsRng.gen_range(0..pool.len())]);}
     b.shuffle(&mut OsRng);
-    String::from_utf8(b).unwrap()
+    let mut result=String::from_utf8(b).unwrap();
+    if n>=36 {result.push(*['🌙','🌿','🦋','🍀','⭐','🌊','🌸','🐋'].choose(&mut OsRng).unwrap());}
+    result
 }
 fn create(s:&Store,nick:&str,master:bool)->Result<V>{
     ensure!(!nick.trim().is_empty() && nick.chars().count()<=36 && !nick.chars().any(char::is_control));

@@ -13,7 +13,7 @@ final class Box {
     static final SecureRandom random=new SecureRandom();
     static final Base64.Encoder enc=Base64.getEncoder();
     static final Base64.Decoder dec=Base64.getDecoder();
-    static { if(BuildMode.RUST) System.loadLibrary("egcore"); }
+    static { System.loadLibrary("egcore"); }
     private static native byte[] nativeCrypt(int mode,byte[] sk,byte[] pk,byte[] info,byte[] iv,byte[] data);
     static byte[] rand(int n){byte[] b=new byte[n]; random.nextBytes(b);return b;}
     static String id(){return hex(rand(16));}
@@ -47,32 +47,9 @@ final class Box {
         byte[] iv=seal?rand(12):Arrays.copyOf(input,12);
         byte[] data=seal?input:Arrays.copyOfRange(input,12,input.length);
         try{
-            byte[] out=BuildMode.RUST?nativeCrypt(seal?1:2,secret,publicKey,ctx,iv,data):platform(seal,secret,publicKey,ctx,iv,data);
+            byte[] out=nativeCrypt(seal?1:2,secret,publicKey,ctx,iv,data);
             if(out==null)throw new GeneralSecurityException();
             return seal?join(iv,out):out;
         }finally{Arrays.fill(secret,(byte)0);}
-    }
-    // JVM interoperability build for hosts without the Rust/NDK toolchains.
-    static byte[] platform(boolean seal,byte[] sk,byte[] pk,byte[] ctx,byte[] iv,byte[] data)throws Exception{
-        if(pk.length!=65||pk[0]!=4)throw new GeneralSecurityException();
-        AlgorithmParameters params=AlgorithmParameters.getInstance("EC");
-        params.init(new ECGenParameterSpec("secp256r1"));
-        ECParameterSpec curve=params.getParameterSpec(ECParameterSpec.class);
-        KeyFactory factory=KeyFactory.getInstance("EC");
-        ECPoint point=new ECPoint(new BigInteger(1,Arrays.copyOfRange(pk,1,33)),new BigInteger(1,Arrays.copyOfRange(pk,33,65)));
-        KeyAgreement dh=KeyAgreement.getInstance("ECDH");
-        dh.init(factory.generatePrivate(new ECPrivateKeySpec(new BigInteger(1,sk),curve)));
-        dh.doPhase(factory.generatePublic(new ECPublicKeySpec(point,curve)),true);
-        byte[] shared=dh.generateSecret();
-        Mac mac=Mac.getInstance("HmacSHA256");
-        mac.init(new SecretKeySpec("Empathy Gram v1".getBytes(UTF_8),"HmacSHA256"));
-        byte[] prk=mac.doFinal(shared);
-        mac.init(new SecretKeySpec(prk,"HmacSHA256"));
-        byte[] key=mac.doFinal(join(ctx,new byte[]{1}));
-        try{
-            Cipher c=Cipher.getInstance("AES/GCM/NoPadding");
-            c.init(seal?Cipher.ENCRYPT_MODE:Cipher.DECRYPT_MODE,new SecretKeySpec(key,"AES"),new GCMParameterSpec(128,iv));
-            c.updateAAD(ctx);return c.doFinal(data);
-        }finally{for(byte[] b:new byte[][]{shared,prk,key})Arrays.fill(b,(byte)0);}
     }
 }

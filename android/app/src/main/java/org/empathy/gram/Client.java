@@ -208,7 +208,7 @@ final class Client {
             JSONObject item=mail.getJSONObject(i);
             String peer=item.getString("sender"),kind=item.getString("kind"),id=item.getString("id");
             unseen.put(peer,unseen.getOrDefault(peer,0)+1);
-            if(!trusted(peer)||processed>=8||Thread.interrupted())continue;
+            if(!trusted(peer)||processed>=8||Thread.currentThread().isInterrupted())continue;
             processed++;
             try(Cursor c=db.rawQuery("SELECT 1 FROM received WHERE id=?",new String[]{id})){
                 if(c.moveToFirst()){call("ack","id",id);continue;}
@@ -218,6 +218,7 @@ final class Client {
                 byte[] decrypted=packet(false,identity,pin(peer),peer,me,kind,id,b);
                 JSONObject msg=new JSONObject(new String(decrypted,UTF_8));
                 if(kind.equals("ask"))reply(peer,id,msg);
+                if(kind.equals("file")&&decrypted.length>1500000)throw new Failure("invalid");
                 db.beginTransaction();
                 try{
                     if(kind.equals("history")||kind.equals("missing"))status=restore(peer,msg);
@@ -229,7 +230,7 @@ final class Client {
                     db.setTransactionSuccessful();
                 }finally{db.endTransaction();}
                 call("ack","id",id);
-            }catch(Failure f){if(!f.reason.equals("gone"))throw f;}
+            }catch(Failure f){if(!Arrays.asList("invalid","gone","unavailable").contains(f.reason))throw f;}
             catch(GeneralSecurityException|JSONException|IllegalArgumentException e){status="پیام نامعتبر دریافت شد";}
         }
         int expired=db.compileStatement("UPDATE requests SET id='',mark=0 WHERE id<>'' AND deadline<"+System.currentTimeMillis()).executeUpdateDelete();
