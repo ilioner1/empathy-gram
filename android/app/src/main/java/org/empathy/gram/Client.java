@@ -34,6 +34,14 @@ final class Client {
     SQLiteDatabase db;
     String host,me,scope,token,nick;
     boolean master;
+    volatile boolean stopped;
+    final Map<String,JSONObject> rooms=new LinkedHashMap<>();
+    final Set<String> skipped=new HashSet<>();
+    static final int PART=768*1024, MAX=32*1024*1024;
+    interface Progress { void step(int done,int total); }
+    Progress progress=(a,b)->{};
+    void check()throws Failure{if(stopped)throw new Failure("cancel");}
+
     private byte[] identity,storage;
     private SecretKey device;
     final Map<String,JSONObject> users=new LinkedHashMap<>();
@@ -45,7 +53,7 @@ final class Client {
         return h;
     }
     JSONObject call(String op,Object... fields)throws Exception{
-        JSONObject args=obj(fields).put("op",op);
+        check();JSONObject args=obj(fields).put("op",op);
         if(!op.equals("login"))args.put("token",token);
         HttpsURLConnection conn=(HttpsURLConnection)new URL("https://"+host+"/v1").openConnection();
         try{
@@ -98,17 +106,31 @@ final class Client {
         identity=Arrays.copyOfRange(plain,0,97);storage=Arrays.copyOfRange(plain,97,129);Arrays.fill(plain,(byte)0);
         if(r.getString("pub").isEmpty())call("bind","pub",pub(identity));
         else if(!r.getString("pub").equals(pub(identity)))throw new Failure("device");
-        db=context.openOrCreateDatabase("eg-"+scope,0,null);
+        initTables(context.openOrCreateDatabase("eg-"+scope,0,null));
+    }
+    void initTables(SQLiteDatabase database)throws Exception{
+        db=database;
         db.execSQL("CREATE TABLE IF NOT EXISTS log(id TEXT PRIMARY KEY,peer TEXT,stamp INTEGER,kind TEXT,body BLOB)");
         db.execSQL("CREATE INDEX IF NOT EXISTS history ON log(peer,stamp)");
         db.execSQL("CREATE TABLE IF NOT EXISTS received(id TEXT PRIMARY KEY)");
+        db.execSQL("PRAGMA secure_delete=ON");
+        db.execSQL("CREATE TABLE IF NOT EXISTS rooms(id TEXT PRIMARY KEY,body BLOB)");
+        db.execSQL("CREATE TABLE IF NOT EXISTS unread(id TEXT PRIMARY KEY,peer TEXT)");
+        db.execSQL("CREATE TABLE IF NOT EXISTS parts(peer TEXT,mid TEXT,n INTEGER,stamp INTEGER,b BLOB,PRIMARY KEY(peer,mid,n))");
+        db.execSQL("CREATE TABLE IF NOT EXISTS drafts(peer TEXT PRIMARY KEY,b BLOB)");
+        try(Cursor c=db.rawQuery("SELECT id,body FROM rooms",null)){
+            while(c.moveToNext()){
+                String rid=c.getString(0);
+                rooms.put(rid,new JSONObject(new String(local(false,rid,rid,"room",c.getBlob(1)),UTF_8)));
+            }
+        }
         db.execSQL("CREATE TABLE IF NOT EXISTS requests(peer TEXT PRIMARY KEY,id TEXT,deadline INTEGER,mark INTEGER)");
     }
     void close(){
         if(identity!=null)Arrays.fill(identity,(byte)0);
         if(storage!=null)Arrays.fill(storage,(byte)0);
         storage=identity=null;device=null;token=null;master=false;
-        if(db!=null)db.close();db=null;users.clear();unseen.clear();
+        if(db!=null)db.close();db=null;rooms.clear();skipped.clear();users.clear();unseen.clear();
     }
     String pin(String peer){return prefs.getString(scope+":"+peer,"");}
     String fingerprint(String peer)throws Exception{
@@ -128,29 +150,155 @@ final class Client {
     byte[] local(boolean seal,String id,String peer,String kind,byte[] data)throws Exception{
         return wrap(seal,new SecretKeySpec(storage,"AES"),scope+"|"+id+"|"+peer+"|"+kind,data);
     }
-    void save(String id,String peer,String kind,JSONObject message)throws Exception{
-        if(!id.matches("[0-9a-f]{32}"))throw new Failure("invalid");
-        String from=message.getString("from");
-        if(!from.equals(me)&&!from.equals(peer))throw new Failure("invalid");
-        byte[] cipher=local(true,id,peer,kind,message.toString().getBytes(UTF_8));
-        db.execSQL("INSERT OR IGNORE INTO log VALUES(?,?,?,?,?)",new Object[]{id,peer,message.getLong("at"),kind,cipher});
+    static boolean room(String p){return p!=null&&p.startsWith("r:");}
+    static boolean valid(String id){return id!=null&&id.matches("[0-9a-f]{32}");}
+    static List<String> members(JSONObject group){
+        JSONArray a=group.optJSONArray("users");List<String> result=new ArrayList<>();
+        if(a!=null)for(int i=0;i<a.length();i++)result.add(a.optString(i));
+        return result;
+    }
+    void saveRoom(String origin,JSONObject room)throws Exception{
+        String id=room.getString("id");
+        List<String> list=members(room);
+        if(!id.matches("r:[0-9a-f]{32}")||rooms.containsKey(id)||!origin.equals(room.getString("owner"))
+                ||!list.contains(me)||!list.contains(origin)||list.size()>32||list.size()<2
+                ||new HashSet<>(list).size()!=list.size()||!usersAndMe().containsAll(list)
+                ||room.getString("name").length()>48||room.getString("name").trim().isEmpty())throw new Failure("invalid");
+        db.execSQL("INSERT INTO rooms VALUES(?,?)",new Object[]{id,local(true,id,id,"room",room.toString().getBytes(UTF_8))});
+        rooms.put(id,room);
+    }
+    Set<String> usersAndMe(){Set<String> all=new HashSet<>(users.keySet());all.add(me);return all;}
+    String createRoom(String name,List<String> chosen,boolean broadcast)throws Exception{
+        for(String user:chosen)if(!trusted(user))throw new Failure("key");
+        String rid="r:"+id();JSONArray members=new JSONArray(chosen);members.put(me);
+        JSONObject room=obj("owner",me,"users",members,"name",name,"id",rid,"channel",broadcast);
+        saveRoom(me,room);
+        JSONObject invitation=obj("from",me,"at",System.currentTimeMillis(),"op","room","spec",room,"text",name);
+        for(String user:chosen)push(user,"text",invitation);
+        return rid;
+    }
+    List<String> destinations(String p)throws Exception{
+        List<String> list;
+        if(room(p)){
+            JSONObject group=rooms.get(p);
+            if(group==null||group.optBoolean("channel")&&!me.equals(group.optString("owner")))throw new Failure("denied");
+            list=members(group);list.remove(me);
+        }else list=p.equals(me)?Collections.emptyList():Collections.singletonList(p);
+        for(String user:list){
+            if(!trusted(user))throw new Failure("key");
+            if(!users.get(user).optString("ban").isEmpty())throw new Failure("unavailable");
+        }
+        return list;
+    }
+    void save(String mid,String peer,String kind,JSONObject m)throws Exception{
+        if(!valid(mid))throw new Failure("invalid");
+        String from=m.getString("from");
+        if(!from.equals(me)&&!from.equals(peer)&&!(room(peer)&&rooms.containsKey(peer)&&members(rooms.get(peer)).contains(from)))throw new Failure("invalid");
+        byte[] data=m.toString().getBytes(UTF_8);
+        if(data.length>60000)throw new Failure("size");
+        db.execSQL("INSERT OR IGNORE INTO log VALUES(?,?,?,?,?)",new Object[]{mid,peer,m.getLong("at"),kind,local(true,mid,peer,kind,data)});
     }
     JSONObject record(Cursor c)throws Exception{
         String id=c.getString(0),peer=c.getString(1),kind=c.getString(2);
         return new JSONObject(new String(local(false,id,peer,kind,c.getBlob(3)),UTF_8)).put("id",id).put("kind",kind);
     }
-    List<JSONObject> messages(String peer,int limit)throws Exception{
+    JSONObject get(String p,String mid)throws Exception{
+        try(Cursor c=db.rawQuery("SELECT id,peer,kind,body FROM log WHERE peer=? AND id=?",new String[]{p,mid})){
+            return c.moveToFirst()?record(c):null;
+        }
+    }
+    List<JSONObject> messages(String p,int limit,String query)throws Exception{
         List<JSONObject> out=new ArrayList<>();
-        try(Cursor c=db.rawQuery("SELECT id,peer,kind,body FROM log WHERE peer=? ORDER BY stamp DESC,rowid DESC LIMIT "+limit,new String[]{peer})){
-            while(c.moveToNext()){JSONObject m=record(c);m.remove("data");out.add(m);}
+        try(Cursor c=db.rawQuery("SELECT id,peer,kind,body FROM log WHERE peer=? ORDER BY stamp DESC,rowid DESC LIMIT "+(query.isEmpty()?limit:5000),new String[]{p})){
+            while(c.moveToNext()&&out.size()<limit){
+                JSONObject m=record(c);
+                if(query.isEmpty()||m.optString("text").toLowerCase(Locale.ROOT).contains(query.toLowerCase(Locale.ROOT)))out.add(m);
+            }
         }
         Collections.reverse(out);return out;
     }
-    byte[] attachment(String peer,String id)throws Exception{
-        try(Cursor c=db.rawQuery("SELECT id,peer,kind,body FROM log WHERE peer=? AND id=? AND kind='file'",new String[]{peer,id})){
-            if(!c.moveToFirst())throw new Failure("gone");
-            return dec.decode(record(c).getString("data"));
+    void draft(String p,String value)throws Exception{
+        if(value.isEmpty())db.delete("drafts","peer=?",new String[]{p});
+        else db.execSQL("INSERT OR REPLACE INTO drafts VALUES(?,?)",new Object[]{p,local(true,p,p,"draft",value.getBytes(UTF_8))});
+    }
+    String draft(String p)throws Exception{
+        try(Cursor c=db.rawQuery("SELECT b FROM drafts WHERE peer=?",new String[]{p})){
+            return c.moveToFirst()?new String(local(false,p,p,"draft",c.getBlob(0)),UTF_8):"";
         }
+    }
+    void erase(String p,String mid){
+        for(String table:new String[]{"log","unread"})db.delete(table,"peer=? AND id=?",new String[]{p,mid});
+        db.delete("parts","peer=? AND mid=?",new String[]{p,mid});
+    }
+    void putPart(String p,String mid,int n,byte[] bytes)throws Exception{
+        db.execSQL("INSERT OR IGNORE INTO parts VALUES(?,?,?,?,?)",new Object[]{p,mid,n,System.currentTimeMillis(),local(true,mid,p,"part"+n,bytes)});
+    }
+    byte[] attachment(String p,String mid)throws Exception{
+        JSONObject m=get(p,mid);if(m==null)throw new Failure("gone");
+        int count=m.getInt("count"),size=m.getInt("size");
+        if(size<=0||size>MAX)throw new Failure("size");
+        byte[] out=new byte[size];int off=0,n=0;
+        try(Cursor c=db.rawQuery("SELECT n,b FROM parts WHERE peer=? AND mid=? ORDER BY n",new String[]{p,mid})){
+            while(c.moveToNext()){
+                check();if(c.getInt(0)!=n)throw new Failure("gone");
+                byte[] b=local(false,mid,p,"part"+n,c.getBlob(1));n++;
+                if(off+b.length>size)throw new Failure("size");
+                System.arraycopy(b,0,out,off,b.length);off+=b.length;
+            }
+        }
+        if(off!=size||n!=count)throw new Failure("gone");
+        return out;
+    }
+    void publish(String p,JSONObject m,byte[] file)throws Exception{
+        List<String> targets=destinations(p);
+        String mid=id(),kind=file==null?"text":"file";
+        m.put("from",me).put("at",System.currentTimeMillis()).put("mid",mid);
+        if(room(p))m.put("room",p);
+        if(file==null){
+            for(String dest:targets)push(dest,kind,m);
+        }else{
+            if(file.length==0||file.length>MAX)throw new Failure("size");
+            int count=(file.length+PART-1)/PART;
+            m.put("count",count).put("size",file.length);
+            for(int i=0;i<count;i++){
+                check();byte[] part=Arrays.copyOfRange(file,i*PART,Math.min((i+1)*PART,file.length));
+                m.put("data",enc.encodeToString(part)).put("part",i);
+                for(String dest:targets)push(dest,kind,m);
+                m.remove("data");m.remove("part");
+                putPart(p,mid,i,part);progress.step(i+1,count);
+            }
+        }
+        save(mid,p,kind,m);draft(p,"");
+    }
+    void change(String p,String mid,String op,String value)throws Exception{
+        JSONObject event=obj("from",me,"target",mid,"op",op,"text",value,"at",System.currentTimeMillis());
+        if(room(p))event.put("room",p);
+        if(!op.equals("local"))for(String to:destinations(p))push(to,"text",event);
+        applyEvent(me,p,event);
+    }
+    void applyEvent(String actor,String p,JSONObject event)throws Exception{
+        String mid=event.getString("target"),op=event.getString("op"),text=event.optString("text");
+        JSONObject m=get(p,mid);if(m==null)return;
+        if(op.equals("react")&&text.length()<=16){
+            JSONObject reactions=m.optJSONObject("reactions");if(reactions==null)reactions=new JSONObject();
+            if(text.isEmpty())reactions.remove(actor);else reactions.put(actor,text);
+            m.put("reactions",reactions);
+        }else if(op.equals("read")&&!room(p)&&actor.equals(p)&&me.equals(m.optString("from")))m.put("seen",true);
+        else if(op.equals("local")&&actor.equals(me)||op.equals("remove")&&actor.equals(m.optString("from"))){erase(p,mid);return;}
+        else if(op.equals("edit")&&actor.equals(m.optString("from"))&&text.length()<=4096&&!text.trim().isEmpty()&&m.optString("kind").equals("text")){
+            m.put("text",text).put("edited",true);
+        }else return;
+        String kind=m.getString("kind");
+        db.execSQL("UPDATE log SET body=? WHERE id=? AND peer=?",new Object[]{local(true,mid,p,kind,m.toString().getBytes(UTF_8)),mid,p});
+    }
+    void read(String p)throws Exception{
+        if(p.isEmpty())return;
+        if(!room(p)&&trusted(p)&&users.get(p).optString("ban").isEmpty()){
+            try(Cursor c=db.rawQuery("SELECT id FROM unread WHERE peer=? ORDER BY rowid DESC LIMIT 1",new String[]{p})){
+                if(c.moveToFirst())push(p,"text",obj("from",me,"op","read","target",c.getString(0),"text","","at",System.currentTimeMillis()));
+            }
+        }
+        db.delete("unread","peer=?",new String[]{p});unseen.remove(p);
     }
     String push(String peer,String kind,JSONObject value)throws Exception{
         if(!trusted(peer))throw new Failure("key");
@@ -158,12 +306,6 @@ final class Client {
         byte[] b=packet(true,identity,pin(peer),me,peer,kind,id,value.toString().getBytes(UTF_8));
         call("send","target",peer,"kind",kind,"id",id,"body",enc.encodeToString(b));
         return id;
-    }
-    void send(String peer,String text,byte[] file)throws Exception{
-        String kind=file==null?"text":"file";
-        JSONObject m=obj("from",me,"at",System.currentTimeMillis(),"text",text);
-        if(file!=null)m.put("data",enc.encodeToString(file));
-        String id=push(peer,kind,m);save(id,peer,kind,m);
     }
     // Only the two verified participants can request text from their own thread.
     void request(String peer)throws Exception{
@@ -194,10 +336,43 @@ final class Client {
         JSONArray arr=answer.getJSONArray("items");if(arr.length()>20)throw new Failure("invalid");
         for(int i=0;i<arr.length();i++){
             JSONObject m=arr.getJSONObject(i);m.remove("data");
+            if(m.has("room")||m.has("op")||!m.optString("kind").equals("text"))throw new Failure("invalid");
             save(m.getString("id"),peer,"text",m);
         }
         db.execSQL("UPDATE requests SET id='',mark=? WHERE peer=?",new Object[]{answer.getLong("next"),peer});
         return arr.length()==0?"این گفت‌وگو در دسترس نیست":"بازیابی شد • برای پیام‌های قدیمی‌تر دوباره درخواست بده";
+    }
+    void accept(String actor,String kind,String envelope,JSONObject msg)throws Exception{
+        if(!actor.equals(msg.getString("from")))throw new Failure("invalid");
+        String p=msg.optString("room",actor);
+        if(msg.has("room")){
+            if(!room(p))throw new Failure("invalid");
+            JSONObject group=rooms.get(p);
+            if(group==null)throw new Failure("pending");
+            if(!members(group).contains(actor)||group.optBoolean("channel")&&!actor.equals(group.getString("owner")))throw new Failure("invalid");
+        }
+        if(msg.has("op")){
+            if(!kind.equals("text"))throw new Failure("invalid");
+            if(msg.optString("op").equals("room")&&!room(p))saveRoom(actor,msg.getJSONObject("spec"));
+            else applyEvent(actor,p,msg);
+            return;
+        }
+        String mid=msg.optString("mid",envelope);
+        if(!valid(mid)||msg.optString("text").length()>4096)throw new Failure("invalid");
+        if(get(p,mid)!=null)return;
+        if(kind.equals("file")){
+            byte[] slice=dec.decode(msg.getString("data"));
+            int index=msg.optInt("part",0),size=msg.optInt("size",slice.length),count=msg.optInt("count",1);
+            if(size<1||size>MAX||index<0||index>=count||count!=(size+PART-1)/PART||slice.length!=Math.min(PART,size-index*PART))throw new Failure("invalid");
+            msg.remove("data");msg.remove("part");msg.put("count",count).put("size",size);
+            putPart(p,mid,index,slice);
+            try(Cursor c=db.rawQuery("SELECT COUNT(*) FROM parts WHERE peer=? AND mid=?",new String[]{p,mid})){
+                c.moveToFirst();if(c.getInt(0)!=count)return;
+            }
+        }else if(msg.has("data"))throw new Failure("invalid");
+        msg.remove("seen");msg.remove("reactions");msg.remove("edited");
+        save(mid,p,kind,msg);
+        db.execSQL("INSERT OR IGNORE INTO unread VALUES(?,?)",new Object[]{mid,p});
     }
     String sync()throws Exception{
         JSONObject r=call("sync");JSONArray list=r.getJSONArray("users"),mail=r.getJSONArray("mail");
@@ -205,10 +380,11 @@ final class Client {
         for(int i=0;i<list.length();i++){JSONObject u=list.getJSONObject(i);users.put(u.getString("user"),u);}
         String status="";int processed=0;
         for(int i=0;i<mail.length();i++){
+            check();
             JSONObject item=mail.getJSONObject(i);
             String peer=item.getString("sender"),kind=item.getString("kind"),id=item.getString("id");
-            unseen.put(peer,unseen.getOrDefault(peer,0)+1);
-            if(!trusted(peer)||processed>=8||Thread.currentThread().isInterrupted())continue;
+            if(!trusted(peer)){unseen.put(peer,unseen.getOrDefault(peer,0)+1);continue;}
+            if(skipped.contains(id)||processed>=12)continue;
             processed++;
             try(Cursor c=db.rawQuery("SELECT 1 FROM received WHERE id=?",new String[]{id})){
                 if(c.moveToFirst()){call("ack","id",id);continue;}
@@ -218,21 +394,25 @@ final class Client {
                 byte[] decrypted=packet(false,identity,pin(peer),peer,me,kind,id,b);
                 JSONObject msg=new JSONObject(new String(decrypted,UTF_8));
                 if(kind.equals("ask"))reply(peer,id,msg);
-                if(kind.equals("file")&&decrypted.length>1500000)throw new Failure("invalid");
                 db.beginTransaction();
                 try{
                     if(kind.equals("history")||kind.equals("missing"))status=restore(peer,msg);
-                    else if(kind.equals("text")||kind.equals("file")){
-                        if(!peer.equals(msg.getString("from")))throw new Failure("invalid");
-                        save(id,peer,kind,msg);
-                    }
+                    else if(kind.equals("text")||kind.equals("file"))accept(peer,kind,id,msg);
                     db.execSQL("INSERT OR IGNORE INTO received VALUES(?)",new Object[]{id});
                     db.setTransactionSuccessful();
                 }finally{db.endTransaction();}
                 call("ack","id",id);
-            }catch(Failure f){if(!Arrays.asList("invalid","gone","unavailable").contains(f.reason))throw f;}
-            catch(GeneralSecurityException|JSONException|IllegalArgumentException e){status="پیام نامعتبر دریافت شد";}
+            }catch(Failure f){
+                if(f.reason.equals("invalid")||f.reason.equals("size"))skipped.add(id);
+                else if(!Arrays.asList("gone","pending","unavailable").contains(f.reason))throw f;
+            }catch(GeneralSecurityException|JSONException|IllegalArgumentException e){
+                skipped.add(id);status="پیام نامعتبر دریافت شد";
+            }
         }
+        try(Cursor c=db.rawQuery("SELECT peer,count(*) FROM unread GROUP BY peer",null)){
+            while(c.moveToNext())unseen.put(c.getString(0),c.getInt(1));
+        }
+        db.execSQL("DELETE FROM parts WHERE stamp<? AND NOT EXISTS (SELECT 1 FROM log WHERE log.id=parts.mid AND log.peer=parts.peer)",new Object[]{System.currentTimeMillis()-7200000L});
         try(android.database.sqlite.SQLiteStatement expire=db.compileStatement("UPDATE requests SET id='',mark=0 WHERE id<>'' AND deadline<?")){
             expire.bindLong(1,System.currentTimeMillis());
             return expire.executeUpdateDelete()>0?"این گفت‌وگو در دسترس نیست":status;
