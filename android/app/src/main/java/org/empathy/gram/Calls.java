@@ -11,7 +11,7 @@ import java.util.*;
 import static org.empathy.gram.Client.obj;
 
 // Foreground one-to-one calls. Only encrypted session descriptions traverse the inbox.
-final class Calls {
+class Calls {
     final Main a;
     String peer,id,offer;
     boolean video,connected,localSent,answering,muted,front=true;
@@ -130,10 +130,29 @@ final class Calls {
         if(!sid.equals(id)||!connected)return;
         status.setText(a.clock(android.os.SystemClock.elapsedRealtime()-started));a.ui.postDelayed(()->tick(sid),1000);
     }
+    private static boolean initialized;
+    void addCamera() throws Exception{
+                CameraEnumerator cameras=Camera2Enumerator.isSupported(a)?new Camera2Enumerator(a):new Camera1Enumerator(false);
+                for(boolean wantFront:new boolean[]{true,false}){
+                    for(String name:cameras.getDeviceNames())if(cameras.isFrontFacing(name)==wantFront){
+                        capturer=cameras.createCapturer(name,null);if(capturer!=null){front=wantFront;break;}
+                    }
+                    if(capturer!=null)break;
+                }
+                if(capturer==null)throw new IllegalStateException();
+                local.setMirror(front);helper=SurfaceTextureHelper.create("EmpathyCapture",egl.getEglBaseContext());
+                source=factory.createVideoSource(false);
+                capturer.initialize(helper,a.getApplicationContext(),source.getCapturerObserver());
+                camera=factory.createVideoTrack("video",source);camera.addSink(local);
+                pc.addTrack(camera,Collections.singletonList("call"));capturer.startCapture(640,480,24);
+    }
     void connect(){
         String sid=id;
         try{
-            PeerConnectionFactory.initialize(PeerConnectionFactory.InitializationOptions.builder(a.getApplicationContext()).createInitializationOptions());
+            if(!initialized){
+                PeerConnectionFactory.initialize(PeerConnectionFactory.InitializationOptions.builder(a.getApplicationContext()).createInitializationOptions());
+                initialized=true;
+            }
             PeerConnectionFactory.Builder builder=PeerConnectionFactory.builder();
             if(video){
                 egl=EglBase.create();
@@ -183,19 +202,7 @@ final class Calls {
             mic=factory.createAudioSource(new MediaConstraints());audio=factory.createAudioTrack("voice",mic);
             pc.addTrack(audio,Collections.singletonList("call"));
             if(video){
-                CameraEnumerator cameras=Camera2Enumerator.isSupported(a)?new Camera2Enumerator(a):new Camera1Enumerator(false);
-                for(boolean wantFront:new boolean[]{true,false}){
-                    for(String name:cameras.getDeviceNames())if(cameras.isFrontFacing(name)==wantFront){
-                        capturer=cameras.createCapturer(name,null);if(capturer!=null){front=wantFront;break;}
-                    }
-                    if(capturer!=null)break;
-                }
-                if(capturer==null)throw new IllegalStateException();
-                local.setMirror(front);helper=SurfaceTextureHelper.create("EmpathyCapture",egl.getEglBaseContext());
-                source=factory.createVideoSource(false);
-                capturer.initialize(helper,a.getApplicationContext(),source.getCapturerObserver());
-                camera=factory.createVideoTrack("video",source);camera.addSink(local);
-                pc.addTrack(camera,Collections.singletonList("call"));capturer.startCapture(640,480,24);
+                addCamera();
             }
             if(answering){
                 pc.setRemoteDescription(new Step(sid){

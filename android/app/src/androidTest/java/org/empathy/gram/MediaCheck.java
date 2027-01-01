@@ -1,0 +1,71 @@
+package org.empathy.gram;
+import android.app.*;
+import android.content.*;
+import android.os.*;
+import java.util.*;
+import java.util.concurrent.atomic.*;
+import org.webrtc.*;
+import org.json.*;
+
+// Test-only instrumentation: both ends use the production call setup on one AVD.
+// Substitute synthetic YUV frames and in-process signaling for two physical cameras and the relay.
+public class MediaCheck extends Instrumentation {
+    Main screen;
+    final AtomicBoolean audio=new AtomicBoolean(),video=new AtomicBoolean(),ice=new AtomicBoolean();
+    class End extends Calls {
+        End other;String who;
+        End(String key){super(screen);who=key;}
+        @Override void tell(String type,String sdp){
+            String key=id;
+            screen.ui.post(()->{
+                try{
+                    other.signal(who,Client.obj("sid",key,"type",type,"from",who,"video",true,"sdp",sdp,"at",System.currentTimeMillis()));
+                    if("offer".equals(type)&&other.busy())other.permit();
+                }catch(Exception ex){throw new RuntimeException(ex);}
+            });
+        }
+        @Override void addCamera(){
+            source=factory.createVideoSource(false);
+            camera=factory.createVideoTrack("video",source);camera.addSink(local);
+            pc.addTrack(camera,Collections.singletonList("call"));
+            source.getCapturerObserver().onCapturerStarted(true);frame();
+        }
+        void frame(){
+            if(source==null)return;
+            VideoFrame f=new VideoFrame(JavaI420Buffer.allocate(320,240),0,System.nanoTime());
+            source.getCapturerObserver().onFrameCaptured(f);f.release();
+            screen.ui.postDelayed(this::frame,80);
+        }
+        void stats(){
+            if(pc==null)return;
+            if(connected&&other.connected)ice.set(true);
+            pc.getStats(report->{
+                for(RTCStats stat:report.getStatsMap().values()){
+                    if(!"inbound-rtp".equals(stat.getType()))continue;
+                    Map<String,Object> fields=stat.getMembers();
+                    String kind=String.valueOf(fields.get("kind"));
+                    Object packets=fields.get("packetsReceived"),decoded=fields.get("framesDecoded");
+                    if("audio".equals(kind)&&packets instanceof Number&&((Number)packets).longValue()>0)audio.set(true);
+                    if("video".equals(kind)&&decoded instanceof Number&&((Number)decoded).longValue()>0)video.set(true);
+                }
+            });
+        }
+    }
+    @Override public void onCreate(Bundle args){super.onCreate(args);start();}
+    @Override public void onStart(){
+        try{
+            screen=(Main)startActivitySync(new Intent(getTargetContext(),Main.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            End left=new End("left"),right=new End("right");left.other=right;right.other=left;
+            runOnMainSync(()->{
+                screen.me="local";screen.open=true;screen.trusted.add("right");left.begin("right",true);
+            });
+            for(int i=0;i<55&&!(ice.get()&&audio.get()&&video.get());i++){
+                Thread.sleep(1000);runOnMainSync(right::stats);
+            }
+            runOnMainSync(()->{left.finish(false,"");right.finish(false,"");screen.finish();});
+            boolean ok=ice.get()&&audio.get()&&video.get();
+            Bundle result=new Bundle();result.putString("media","ice="+ice.get()+" audio="+audio.get()+" video="+video.get());
+            finish(ok?Activity.RESULT_OK:Activity.RESULT_CANCELED,result);
+        }catch(Throwable e){Bundle b=new Bundle();b.putString("failure",e.toString());finish(0,b);}
+    }
+}

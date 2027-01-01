@@ -82,3 +82,31 @@ jobs:
           name: empathy-gram-test-apk
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+      - name: Run native WebRTC audio and video on Android
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          gradle --no-daemon -p android :app:assembleDebugAndroidTest
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
+          "$sdk/sdkmanager" "emulator" "system-images;android-34;google_apis;x86_64" >/dev/null
+          echo no | "$sdk/avdmanager" create avd --name eg -k 'system-images;android-34;google_apis;x86_64' -f
+          if [[ -e /dev/kvm && ! -w /dev/kvm ]]; then
+            sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          fi
+          "$ANDROID_HOME/emulator/emulator" -avd eg -no-window -no-snapshot -no-boot-anim -gpu swiftshader_indirect -noaudio -memory 3072 >/tmp/avd.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in {1..120}; do
+            kill -0 "$pid" || { tail -30 /tmp/avd.log; exit 1; }
+            if [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]]; then break; fi
+            sleep 2
+          done
+          adb shell input keyevent 82
+          adb install -g android/app/build/outputs/apk/debug/app-debug.apk
+          adb install -g android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          adb logcat -c
+          timeout 110 adb shell am instrument -w org.empathy.gram.preview4.test/org.empathy.gram.MediaCheck | tee /tmp/media-check
+          if ! grep -q 'ice=true audio=true video=true' /tmp/media-check; then
+            adb logcat -d -t 1200 | grep -Ei 'AndroidRuntime|webrtc|empathy.gram|crash' | tail -80
+            exit 1
+          fi
