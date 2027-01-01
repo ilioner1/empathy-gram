@@ -16,7 +16,8 @@ import static org.junit.Assert.*;
 import static org.empathy.gram.Client.obj;
 
 @RunWith(RobolectricTestRunner.class)
-@Config(sdk=34)
+@Config(sdk=34, qualifiers="fa-rIR-w393dp-h850dp-xxhdpi")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 public class LiveTest {
     // Loopback transport in the test source set only. No cleartext paths in the app.
     static class Phone extends Client{
@@ -49,7 +50,7 @@ public class LiveTest {
         Assume.assumeNotNull(path);
         Phone a=new Phone(),b=new Phone();
         try{
-            a.start(new JSONObject(Files.readString(Paths.get(path))));
+            a.start(new JSONObject(new String(Files.readAllBytes(Paths.get(path)),UTF_8)));
             b.start(a.call("create","nick","مخاطب"));
             a.call("profile","nick","آزمایش");
             a.sync();b.sync();

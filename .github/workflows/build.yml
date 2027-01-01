@@ -66,8 +66,9 @@ jobs:
       - name: Exercise Android screens, encrypted storage and messaging on simulated Android
         run: |
           cargo build -p eg-core
-          cargo build --release -p empathy-gram --locked
+          cargo build -p empathy-gram --locked
           EG_ANDROID_INTEGRATION=1 python3 tests/relay.py
+          grep -q 'tests="1" skipped="0" failures="0" errors="0"' android/app/build/test-results/testDebugUnitTest/TEST-org.empathy.gram.LiveTest.xml
       - uses: actions/upload-artifact@v4
         if: always()
         with:

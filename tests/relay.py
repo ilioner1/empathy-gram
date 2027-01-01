@@ -9,7 +9,7 @@ import tempfile
 import time
 import urllib.request
 
-binary = "target/release/empathy-gram"
+binary = "target/debug/empathy-gram" if os.environ.get("EG_ANDROID_INTEGRATION") == "1" else "target/release/empathy-gram"
 
 
 def call(op, token=None, **args):
