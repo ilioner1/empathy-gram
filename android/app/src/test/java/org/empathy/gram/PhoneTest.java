@@ -48,6 +48,7 @@ public class PhoneTest {
         a.client.saveRoom(B,obj("name","گروه کتاب‌خوانی","owner",B,"users",new JSONArray(Arrays.asList(A,B)),"id",rid,"channel",false));
         a.rooms.putAll(a.client.rooms);
         a.home();assertTrue(a.rows.getChildCount()>8);frame("dialogs");
+        a.wallpaper=a.renderPattern();
         a.peer=B;a.showChat("");assertNotNull(a.composer);
         String mid=Box.id();
         a.client.accept(B,"text",mid,obj("from",B,"text","سلام، عکس‌های سفر رو دیدی؟","at",10000));
@@ -66,6 +67,7 @@ public class PhoneTest {
         assertArrayEquals(data,a.client.attachment(B,file));
         assertEquals(1,a.client.messages(B,10,"سفر").size());
         a.shown=a.client.messages(B,50,"");assertEquals(4,a.shown.size());a.paintMessages(true);frame("chat");
+        assertTrue("Persian message should fit",a.rows.findViewWithTag(mid) instanceof ViewGroup && ((ViewGroup)a.rows.findViewWithTag(mid)).getChildAt(0).getWidth()>a.d(120));
         a.stickers();assertEquals(View.VISIBLE,a.palette.getVisibility());
         a.colors(true);a.showChat("");a.paintMessages(true);frame("night");
         a.peer="bot";a.admin();frame("admin");

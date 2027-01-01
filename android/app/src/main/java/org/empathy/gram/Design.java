@@ -116,7 +116,7 @@ abstract class Design extends Activity {
     TextView bold(String s,int color,int size){
         TextView t=text(s,color,size);t.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));return t;
     }
-    void single(TextView t){t.setSingleLine();t.setEllipsize(TextUtils.TruncateAt.END);}
+    void single(TextView t){t.setText(t.getText().toString().replace('\n',' '));t.setMaxLines(1);t.setHorizontallyScrolling(false);t.setEllipsize(TextUtils.TruncateAt.END);}
     TextView button(String name,Runnable f){
         TextView b=bold(name,W,16);b.setGravity(Gravity.CENTER);b.setMinHeight(d(49));pad(b,16,8);
         b.setBackground(shape(0xff2699df,14));action(b,f);return b;
@@ -210,12 +210,18 @@ abstract class Design extends Activity {
         frame.addView(pattern,-1,-1);
         if(wallpaper!=null){pattern.setImageBitmap(wallpaper);return;}
         new Thread(()->{
-            try(InputStream in=getAssets().open("default_pattern.svg")){
-                com.caverock.androidsvg.SVG svg=com.caverock.androidsvg.SVG.getFromInputStream(in);
-                Bitmap b=Bitmap.createBitmap(900,1850,Bitmap.Config.ARGB_8888);
-                svg.renderToCanvas(new Canvas(b));
+            try{
+                Bitmap b=renderPattern();
                 ui.post(()->{wallpaper=b;pattern.setImageBitmap(b);});
             }catch(Exception ignored){}
         }).start();
+    }
+    Bitmap renderPattern() throws Exception {
+        try(InputStream in=getAssets().open("default_pattern.svg")){
+            com.caverock.androidsvg.SVG svg=com.caverock.androidsvg.SVG.getFromInputStream(in);
+            Bitmap b=Bitmap.createBitmap(900,1850,Bitmap.Config.ARGB_8888);
+            svg.renderToCanvas(new Canvas(b));
+            return b;
+        }
     }
 }

@@ -655,8 +655,8 @@ public class Main extends MediaKit {
         GradientDrawable back=shape(mine?outgoing:paper,16);float r=d(17),tail=d(4);
         back.setCornerRadii(new float[]{r,r,r,r,mine?tail:r,mine?tail:r,mine?r:tail,mine?r:tail});
         card.setBackground(back);card.setElevation(d(.8f));
-        if(!mine&&Client.room(p)){TextView author=bold(name(from),nightInk,13);author.setMaxWidth(width-d(24));add(card,author,0);}
-        if(m.has("forward"))card.addView(bold("فوروارد شده",accent,12));
+        if(!mine&&Client.room(p)){TextView author=bold(name(from),nightInk,13);author.setMaxWidth(width-d(24));card.addView(author,-2,-2);}
+        if(m.has("forward"))card.addView(bold("فوروارد شده",accent,12),-2,-2);
         if(!m.optString("quote").isEmpty()){
             TextView reply=text(m.optString("quote"),nightInk,13);reply.setMaxLines(2);reply.setMaxWidth(width-d(25));
             reply.setBackground(shape(0x1a2186bc,8));pad(reply,10,5);
@@ -664,7 +664,7 @@ public class Main extends MediaKit {
                 View target=rows.findViewWithTag(m.optString("reply"));
                 if(target!=null){scroll.smoothScrollTo(0,Math.max(0,target.getTop()-d(50)));target.setAlpha(.4f);target.animate().alpha(1).setDuration(500);}
                 else notice("پیام در این صفحه نیست",false);
-            });card.addView(reply);
+            });card.addView(reply,-2,-2);
         }
         if(file){
             String mime=m.optString("mime");
@@ -681,7 +681,7 @@ public class Main extends MediaKit {
             card.addView(info,width-d(25),-2);
         }else{
             TextView value=text(m.optString("text"),ink,sticker?68:17);value.setMaxWidth(width-d(22));
-            value.setLineSpacing(0,1.08f);card.addView(value);
+            value.setLineSpacing(0,1.08f);card.addView(value,-2,-2);
             if(sticker){card.setScaleX(.8f);card.setScaleY(.8f);card.animate().scaleX(1).scaleY(1).setDuration(380).setInterpolator(CubicBezierInterpolator.EASE_OUT_BACK);}
         }
         JSONObject reactions=m.optJSONObject("reactions");
@@ -689,7 +689,7 @@ public class Main extends MediaKit {
             Map<String,Integer> count=new LinkedHashMap<>();
             Iterator<String> it=reactions.keys();while(it.hasNext()){String k=reactions.optString(it.next());count.put(k,count.getOrDefault(k,0)+1);}
             StringBuilder label=new StringBuilder();for(String k:count.keySet())label.append(k).append(" ").append(count.get(k)).append("  ");
-            TextView chips=text(label.toString(),nightInk,13);chips.setBackground(shape(0x242188de,12));pad(chips,8,2);chips.setMaxWidth(width-d(22));card.addView(chips);
+            TextView chips=text(label.toString(),nightInk,13);chips.setBackground(shape(0x242188de,12));pad(chips,8,2);chips.setMaxWidth(width-d(22));card.addView(chips,-2,-2);
         }
         String meta=(m.optBoolean("edited")?"ویرایش شده  ":"")+new SimpleDateFormat("HH:mm",Locale.US).format(new Date(m.optLong("at")))+
                 (mine&&!p.equals(me)?m.optBoolean("seen")?"  ✓✓":"  ✓":"");
