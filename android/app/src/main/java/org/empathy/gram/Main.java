@@ -22,6 +22,119 @@ import static android.view.ViewGroup.LayoutParams.WRAP_CONTENT;
 import static org.empathy.gram.Client.obj;
 
 public class Main extends MediaKit {
+    final Calls calls=new Calls(this);
+    String pairCode;
+    void startAlerts(){
+        if(!open||!client.prefs.getBoolean("alerts",false))return;
+        if(Build.VERSION.SDK_INT>=33&&checkSelfPermission("android.permission.POST_NOTIFICATIONS")!=0)return;
+        task(()->{String grant=client.call("watch").getString("wake");return ()->{
+            if(open&&active&&client.prefs.getBoolean("alerts",false)){
+                try{Alerts.enable(this,client.host,grant);}
+                catch(RuntimeException e){client.prefs.edit().putBoolean("alerts",false).apply();notice("اندروید اجرای سرویس را نپذیرفت",true);}
+            }
+        };});
+    }
+    void toggleAlerts(){
+        if(client.prefs.getBoolean("alerts",false)){
+            Alerts.disable(this);client.prefs.edit().putBoolean("alerts",false).apply();
+            task(()->{client.call("unwatch");return this::settings;});return;
+        }
+        prompt(new AlertDialog.Builder(this).setTitle("اعلان خصوصی در پس‌زمینه")
+            .setMessage("یک سرویس با اعلان ماندگار، بدون باز کردن پیام‌ها، رسیدن پیام یا رویداد تماس را بررسی می‌کند. مصرف باتری و اینترنت بیشتر می‌شود. از خود اعلان هم می‌توانی متوقفش کنی.")
+            .setNegativeButton("لغو",null).setPositiveButton("فعال کن",(x,y)->{
+                if(Build.VERSION.SDK_INT>=33&&checkSelfPermission("android.permission.POST_NOTIFICATIONS")!=0){
+                    requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"},52);return;
+                }
+                client.prefs.edit().putBoolean("alerts",true).apply();startAlerts();settings();
+            }));
+    }
+    void devices(){
+        task(()->{
+            JSONObject account=client.call("devices");JSONArray devices=account.getJSONArray("list");
+            return ()->{
+                LinearLayout list=sheet("دستگاه‌های متصل  •  "+devices.length()+" / ۴");
+                boolean primary=account.optBoolean("primary");
+                if(primary){
+                    if(devices.length()<4)option(list,"lock","اتصال گوشی جدید",this::confirmLink);
+                    option(list,"close","باطل کردن کد اتصال",()->task(()->{client.call("cancelLink");return ()->notice("کد اتصال باطل شد",false);}));
+                }
+                for(int i=0;i<devices.length();i++){
+                    JSONObject d=devices.optJSONObject(i);
+                    String label=d.optString("label")+"  •  "+d.optString("id").substring(0,8);
+                    if(d.optBoolean("primary"))label+="  •  اصلی";
+                    if(d.optBoolean("current"))label+="  •  این گوشی";
+                    String date=new SimpleDateFormat("yyyy-MM-dd HH:mm",Locale.US).format(new Date(d.optLong("time")*1000));
+                    add(list,text(label+"\n"+date,ink,15),14);
+                    if(primary&&!d.optBoolean("primary"))option(list,"trash","قطع دسترسی این دستگاه",()->prompt(
+                        new AlertDialog.Builder(this).setTitle("دسترسی این دستگاه قطع شود؟")
+                            .setMessage("داده‌های قبلاً دریافت‌شده از راه دور پاک نمی‌شوند.")
+                            .setNegativeButton("لغو",null).setPositiveButton("قطع دسترسی",(a,b)->task(()->{
+                                client.call("revoke","id",d.getString("id"));return this::devices;
+                            }))));
+                }
+            };
+        });
+    }
+    void confirmLink(){
+        prompt(new AlertDialog.Builder(this).setTitle("فقط برای گوشی خودت")
+            .setMessage("این کد موقت به همراه رمز حساب، هویت رمزنگاری و مخاطبان تأییدشده را به دستگاه جدید منتقل می‌کند. کد را فقط روی گوشی دوم خودت وارد کن. تاریخچهٔ قبلی منتقل نمی‌شود.")
+            .setNegativeButton("لغو",null).setPositiveButton("ساخت کد",(a,b)->{
+                Intent i=getSystemService(KeyguardManager.class).createConfirmDeviceCredentialIntent("Empathy Gram","اتصال گوشی جدید");
+                if(i==null)return;confirming=true;startActivityForResult(i,53);
+            }));
+    }
+    void generateLink(){
+        task(()->{String code=client.linkCode();return ()->{
+            LinearLayout list=sheet("کد اتصال • معتبر تا ۵ دقیقه");
+            TextView secret=center(code,ink,18);secret.setTypeface(Typeface.MONOSPACE);secret.setTextDirection(View.TEXT_DIRECTION_LTR);
+            secret.setTextIsSelectable(true);add(list,secret,8);
+            add(list,center("روی گوشی دوم، دامنه و مشخصات همین حساب را وارد کن و «اتصال به حساب موجود» را بزن.",soft,14),4);
+            Dialog current=dialog;ui.postDelayed(()->{if(current.isShowing())current.dismiss();},300000);
+        };});
+    }
+    void roomChange(JSONObject group,String action,String who,String value){
+        String rid=group.optString("id");long rev=group.optLong("revision");
+        dismiss();task(()->{
+            client.manage(rid,rev,action,who,value);
+            return ()->{last="";if(action.equals("leave")||action.equals("delete"))go("");else refresh();};
+        });
+    }
+    void roomControls(LinearLayout list,JSONObject group){
+        boolean owner=me.equals(group.optString("owner"));
+        if(Client.admin(group,me)){
+            option(list,"compose","ویرایش نام",()->{
+                EditText field=input("");field.setText(group.optString("name"));field.setGravity(Gravity.RIGHT|Gravity.CENTER_VERTICAL);
+                prompt(new AlertDialog.Builder(this).setTitle("نام جدید").setView(field).setPositiveButton("ذخیره",(d,i)->roomChange(group,"rename","",field.getText().toString().trim())).setNegativeButton("لغو",null));
+            });
+            option(list,"group","افزودن عضو",()->{
+                LinearLayout choices=sheet("مخاطبان تأییدشده");
+                int n=0;
+                for(String user:trusted)if(!Client.members(group).contains(user)&&ban(user).isEmpty()){
+                    n++;option(choices,"user",name(user)+"  •  "+user,()->roomChange(group,"add",user,""));
+                }
+                if(n==0)add(choices,center("مخاطب دیگری برای افزودن نیست",soft,15),4);
+            });
+        }
+        String label=owner?"حذف برای همه":"ترک گفتگو";
+        option(list,"trash",label,()->prompt(new AlertDialog.Builder(this).setTitle(label+"؟")
+            .setMessage("نسخه‌های محلی پیام‌ها از گوشی‌های دیگر پاک نمی‌شوند.").setNegativeButton("لغو",null)
+            .setPositiveButton("تأیید",(d,i)->roomChange(group,owner?"delete":"leave","",""))));
+        section(list,"اعضا");
+    }
+    void memberTools(JSONObject group,String who){
+        if(who.equals(me))return;
+        if(!Client.admin(group,me)||who.equals(group.optString("owner"))){visit(who);return;}
+        LinearLayout list=sheet(name(who));option(list,"user","نمایش مخاطب",()->visit(who));
+        boolean admin=Client.admin(group,who),muted=Client.role(group,"muted",who);
+        if(me.equals(group.optString("owner")))option(list,"lock",admin?"لغو مدیریت":"ارتقا به مدیر",
+            ()->roomChange(group,admin?"demote":"promote",who,""));
+        if(!admin){
+            if(!group.optBoolean("channel"))option(list,"mic",muted?"اجازهٔ ارسال":"ممنوعیت ارسال",
+                ()->roomChange(group,muted?"unmute":"mute",who,""));
+            option(list,"trash","حذف عضو",()->prompt(new AlertDialog.Builder(this).setTitle("حذف "+name(who)+"؟")
+                .setNegativeButton("لغو",null).setPositiveButton("حذف",(d,i)->roomChange(group,"remove",who,""))));
+        }
+    }
     final ExecutorService worker=Executors.newSingleThreadExecutor();
     final android.util.LruCache<String,Drawable> pictures=new android.util.LruCache<>(12);
     Client client;
@@ -43,12 +156,12 @@ public class Main extends MediaKit {
     @Override public void onCreate(Bundle state){
         super.onCreate(state);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
-        client=new Client(this);colors(autoDark());
+        client=new Client(this);client.incoming=(p,msg)->{int g=generation;ui.post(()->{if(generation==g)calls.signal(p,msg);});};colors(autoDark());
         login("");
     }
-    @Override public void onResume(){super.onResume();active=true;}
+    @Override public void onResume(){super.onResume();active=true;Alerts.visible=open;if(open)Alerts.clear(this);}
     @Override public void onStop(){
-        active=false;if(!confirming)lock("");super.onStop();
+        active=false;Alerts.visible=false;if(!confirming)lock("");super.onStop();
     }
     @Override public void onDestroy(){
         generation++;client.stopped=true;ui.removeCallbacksAndMessages(null);
@@ -63,7 +176,7 @@ public class Main extends MediaKit {
         lock("");
     }
     void lock(String why){
-        generation++;open=false;posting=false;polling=false;password=null;client.stopped=true;
+        calls.finish(false,"");Alerts.visible=false;pairCode=null;generation++;open=false;posting=false;polling=false;password=null;client.stopped=true;
         ui.removeCallbacksAndMessages(null);dismiss();endVoice(false);endPlayer();
         worker.execute(client::close);users.clear();trusted.clear();unread.clear();rooms.clear();latest.clear();shown.clear();pictures.evictAll();feed.clear();
         peer=last=filter=search=quote=edited=replyId="";tab=0;pending=null;
@@ -83,8 +196,16 @@ public class Main extends MediaKit {
         p.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
         if(client.prefs.contains("session"))add(body,button("باز کردن با قفل گوشی",this::resumeSession),8);
         add(body,h,16);add(body,u,10);add(body,p,10);
+        EditText link=input("کد اتصال پنج دقیقه‌ای");link.setVisibility(View.GONE);
+        link.setTextDirection(View.TEXT_DIRECTION_LTR);link.setGravity(Gravity.RIGHT|Gravity.CENTER_VERTICAL);
+        link.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        TextView more=center("اتصال به حساب موجود",accent,14);
+        action(more,()->{boolean show=link.getVisibility()!=View.VISIBLE;link.setVisibility(show?View.VISIBLE:View.GONE);
+            more.setText(show?"ورود معمولی":"اتصال به حساب موجود");link.setText("");});
+        add(body,more,6);add(body,link,4);
         TextView sign=button("ورود به حساب",()->{
             if(p.length()==0||u.length()==0||h.length()==0){notice("هر سه فیلد را وارد کن",true);return;}
+            pairCode=link.getText().toString().trim();link.setText("");
             authenticate(h.getText().toString(),u.getText().toString(),p.getText().toString());p.setText("");
         });
         add(body,sign,18);p.setOnEditorActionListener((v,a,e)->{sign.performClick();return true;});
@@ -93,7 +214,7 @@ public class Main extends MediaKit {
             TextView error=center(why,W,15);error.setBackgroundColor(RED);root.addView(error,0,new LinearLayout.LayoutParams(-1,-2));
         }
     }
-    void resumeSession(){authenticate(client.prefs.getString("host",""),client.prefs.getString("me",""),null);}
+    void resumeSession(){pairCode=null;authenticate(client.prefs.getString("host",""),client.prefs.getString("me",""),null);}
     void authenticate(String h,String u,String pass){
         if(confirming||posting)return;
         Intent i=getSystemService(KeyguardManager.class).createConfirmDeviceCredentialIntent("Empathy Gram","باز کردن پیام‌ها");
@@ -102,13 +223,15 @@ public class Main extends MediaKit {
     }
     @Override public void onActivityResult(int code,int result,Intent data){
         super.onActivityResult(code,result,data);active=true;
+        if(code==53){confirming=false;if(result==RESULT_OK&&open)generateLink();else lock("");return;}
         if(code==7){
+            String codeValue=pairCode;pairCode=null;
             confirming=false;String secret=password;password=null;
             Uri file=uri;uri=null;
             if(result!=RESULT_OK)return;
             notice("اتصال امن به سرور…",false);posting=true;
             task(()->{
-                client.stopped=false;client.open(host,loginUser,secret);
+                client.stopped=false;client.open(host,loginUser,secret,codeValue);
                 String account=client.me,owner=client.scope,name=client.nick;boolean admin=client.master;
                 String target=file!=null&&owner.equals(fileAccount)?attachPeer:"";
                 Media media=null;
@@ -118,7 +241,7 @@ public class Main extends MediaKit {
                 }
                 Media preview=media;
                 return ()->{open=true;posting=false;master=admin;me=account;scope=owner;myName=name;
-                    peer=target;last="";notice("همگام‌سازی…",false);refresh();
+                    peer=target;last="";Alerts.visible=true;Alerts.clear(this);notice("همگام‌سازی…",false);refresh();startAlerts();
                     if(preview!=null)pending=preview;};
             });return;
         }
@@ -129,6 +252,9 @@ public class Main extends MediaKit {
     Media pending;
     @Override public void onRequestPermissionsResult(int request,String[] names,int[] results){
         super.onRequestPermissionsResult(request,names,results);
+        if(request==51){calls.granted();return;}
+        if(request==52&&open){boolean enabled=results.length>0&&results[0]==0;
+            client.prefs.edit().putBoolean("alerts",enabled).apply();if(enabled)startAlerts();settings();return;}
         if(request==32&&requestingMic){
             requestingMic=false;
             if(open&&results.length>0&&results[0]==0)voice();else notice("برای ضبط صدا اجازهٔ میکروفون لازم است",true);
@@ -158,6 +284,9 @@ public class Main extends MediaKit {
             case "temporary":return "موقتاً مسدود شده";
             case "auth":return "نام کاربری یا رمز درست نیست";
             case "session":return "نشست تمام شد. دوباره وارد شو";
+            case "pair":return "کد اتصال نامعتبر یا منقضی است";
+            case "capacity":return "ظرفیت تکمیل است";
+            case "stale":return "عضویت یا مجوز تغییر کرده است. دوباره بررسی کن";
             case "device":return "این حساب به گوشی دیگری متصل است";
             case "storySize":return "استوری باید عکس یا ویدیوی حداکثر ۸ مگابایتی باشد";
             case "partial":return "درخواست حذف به همه نرسید. دوباره تلاش کن.";
@@ -175,7 +304,7 @@ public class Main extends MediaKit {
         }
     }
 
-    void schedule(){ui.removeCallbacks(tick);if(open)ui.postDelayed(tick,4000);}
+    void schedule(){ui.removeCallbacks(tick);if(open)ui.postDelayed(tick,calls.busy()?1200:4000);}
     void go(String target){
         if(!open)return;
         if(composer!=null&&!peer.isEmpty()&&edited.isEmpty()&&!posting){
@@ -191,7 +320,7 @@ public class Main extends MediaKit {
         if(polling){ui.removeCallbacks(tick);ui.postDelayed(tick,500);return;}
         polling=true;String target=peer,q=search;int take=limit;
         task(()->{
-            String status=client.sync();
+            String status=client.sync(),currentNick=client.nick;
             Map<String,JSONObject> people=new LinkedHashMap<>(client.users),groups=new LinkedHashMap<>(client.rooms);
             Set<String> pins=new HashSet<>();
             for(String key:people.keySet())if(client.trusted(key))pins.add(key);
@@ -210,7 +339,10 @@ public class Main extends MediaKit {
             return ()->{
                 polling=false;
                 if(!target.equals(peer)||!q.equals(search)){refresh();return;}
+                myName=currentNick;
+                boolean changed=Client.room(target)&&!String.valueOf(rooms.get(target)).equals(String.valueOf(groups.get(target)));
                 users=people;rooms=groups;unread=counts;trusted=pins;
+                if(Client.room(target)&&!groups.containsKey(target)){go("");return;}
                 if(!chat)latest=recents;
                 if(target.isEmpty())feed=highlights;
                 if(!signature.equals(last)){
@@ -220,7 +352,7 @@ public class Main extends MediaKit {
                     }else if(target.equals("bot"))admin();
                     else{
                         shown=list;
-                        if(first||composer==null||!allowed(target))showChat(draft);
+                        if(first||changed||composer==null||!allowed(target))showChat(draft);
                         paintMessages(first);
                     }
                 }
@@ -248,7 +380,7 @@ public class Main extends MediaKit {
     boolean allowed(String p){
         if(me.equals(p))return true;
         if(rooms.containsKey(p)){
-            JSONObject r=rooms.get(p);if(r.optBoolean("channel")&&!me.equals(r.optString("owner")))return false;
+            JSONObject r=rooms.get(p);if(!Client.permitted(r,me))return false;
             for(String member:Client.members(r))if(!member.equals(me)&&(!trusted.contains(member)||!ban(member).isEmpty()))return false;
             return true;
         }
@@ -402,6 +534,9 @@ public class Main extends MediaKit {
         });
         preference(list,"طرح پس‌زمینهٔ گفتگوها","pattern",true);
         preference(list,"پیش‌نمایش پیام در فهرست",scope+"/previews",true);
+        section(list,"اعلان و دستگاه‌ها");
+        option(list,"lock","دستگاه‌های متصل",this::devices);
+        option(list,"bell",client.prefs.getBoolean("alerts",false)?"توقف اعلان پس‌زمینه":"فعال کردن اعلان پس‌زمینه",this::toggleAlerts);
         section(list,"حریم خصوصی");
         preference(list,"ارسال رسید خواندن پیام",scope+"/receipts",true);
         preference(list,"ارسال رسید بازدید استوری",scope+"/storyReceipts",true);
@@ -409,6 +544,7 @@ public class Main extends MediaKit {
         option(list,"logout","خروج از حساب",this::signOut);
     }
     void signOut(){
+        Alerts.disable(this);client.prefs.edit().putBoolean("alerts",false).apply();
         task(()->{client.call("logout");client.prefs.edit().remove("session").commit();return ()->lock("");});
     }
     void menu(){
@@ -739,6 +875,12 @@ public class Main extends MediaKit {
         if(composer!=null&&composer.length()>0)draft=composer.getText().toString();
         page(name(p),subtitle(p),"back",()->go(""),avatar(face(p),name(p),40));
         action(head.getChildAt(2),this::details);
+        if(users.containsKey(p)&&trusted.contains(p)&&ban(p).isEmpty())head.addView(icon("phone","تماس",W,()->{
+            LinearLayout options=sheet("تماس با "+name(p));
+            option(options,"phone","تماس صوتی",()->calls.begin(p,false));
+            option(options,"video","تماس تصویری",()->calls.begin(p,true));
+            add(options,center("تماس مستقیم ممکن است نشانی شبکه را برای مخاطب آشکار کند. با خروج از برنامه تماس قطع می‌شود.",soft,13),4);
+        }));
         head.addView(icon("search","جست‌وجوی پیام",W,()->searchBox(true)));
         head.addView(icon("more","گزینه‌های گفتگو",W,this::details));
         if(client.prefs.getBoolean("pattern",true))wallpaper(stage);else stage.setBackgroundColor(bg);
@@ -754,7 +896,7 @@ public class Main extends MediaKit {
         composer=null;palette=null;replyBar=null;
         if(!allowed(p)){
             boolean readOnly=rooms.containsKey(p)&&rooms.get(p).optBoolean("channel")&&!me.equals(rooms.get(p).optString("owner"));
-            TextView state=center(readOnly?"فقط سازنده می‌تواند منتشر کند":"ارسال غیرفعال است • وضعیت اعضا و تأیید کلیدها را بررسی کن",soft,14);
+            TextView state=center(readOnly?"فقط سازنده و مدیر می‌توانند منتشر کنند":"ارسال غیرفعال است • وضعیت اعضا و تأیید کلیدها را بررسی کن",soft,14);
             action(state,this::details);root.addView(state,-1,-2);return;
         }
         replyBar=box(true);replyBar.setBackgroundColor(panel);
@@ -797,12 +939,14 @@ public class Main extends MediaKit {
             }));
         }
         if(rooms.containsKey(p)){
-            JSONObject room=rooms.get(p);
+            JSONObject room=rooms.get(p);roomControls(list,room);
             for(String k:Client.members(room)){
                 String info=k.equals(me)?"شما":name(k);
                 if(k.equals(room.optString("owner")))info+="  •  سازنده";
+                else if(Client.admin(room,k))info+="  •  مدیر";
+                if(Client.role(room,"muted",k))info+="  •  محدود";
                 if(!k.equals(me)&&!trusted.contains(k))info+="  •  تأیید نشده";
-                option(list,"user",info,()->{if(!k.equals(me))visit(k);});
+                option(list,"user",info,()->memberTools(room,k));
             }
         }
         option(list,"lock","قفل برنامه",()->lock(""));

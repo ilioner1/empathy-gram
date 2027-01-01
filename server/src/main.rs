@@ -75,7 +75,7 @@ impl App{
         let Some((me,master,ban,key,share,nick,dev,primary))=account else{return Ok(err("session"))};
         if op=="logout"{db.execute("UPDATE devices SET session=NULL,wake=NULL WHERE id=?1",[&dev])?;return Ok(json!({}))}
         if ban>t{return Ok(blocked(ban))}
-        if op=="unlock"{return Ok(json!({"share":share,"pub":key.unwrap_or_default(),"master":master,"nick":nick}))}
+        if op=="unlock"{let ice=std::env::var("EG_ICE_JSON").ok().and_then(|s|serde_json::from_str::<V>(&s).ok()).filter(|v|v.is_array()).unwrap_or_else(||json!([]));return Ok(json!({"ice":ice,"share":share,"pub":key.unwrap_or_default(),"master":master,"nick":nick}))}
         if op=="bind"&&key.is_none(){
             let k=field(&v,"pub");
             if k.len()!=88 || !B64.decode(k).is_ok_and(|b|b.len()==65&&b[0]==4){return Ok(err("key"))}

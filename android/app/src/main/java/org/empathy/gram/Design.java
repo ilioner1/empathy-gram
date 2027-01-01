@@ -46,6 +46,9 @@ abstract class Design extends Activity {
     }
     void initGlyphs(){
         glyphs.put("settings","M3 6H21 M3 12H21 M3 18H21 M8 3V9 M16 9V15 M7 15V21");
+        glyphs.put("phone","M5 3h4l2 5 -3 2q2 4 6 6l2 -3 5 2v4q0 2 -3 2Q5 18 3 6q0 -3 2 -3Z");
+        glyphs.put("video","M3 5H15V19H3Z M15 10L21 6V18L15 14Z");
+        glyphs.put("bell","M4 17H20L18 14V9a6 6 0 0 0 -12 0V14Z M10 20q2 2 4 0");
         glyphs.put("mic","M9 5a3 3 0 0 1 6 0v7a3 3 0 0 1 -6 0Z M5 11v1a7 7 0 0 0 14 0v-1 M12 19v3");
         glyphs.put("clip","M8 13l7 -7a3 3 0 0 1 4 4l-9 9a5 5 0 0 1 -7 -7l9 -9 M8 13a1.6 1.6 0 0 0 2.3 2.3l7 -7");
         glyphs.put("smile","M12 2a10 10 0 1 0 0.01 0 M8 10h.5 M15.5 10h.5 M8 14q4 5 8 0");

@@ -42,6 +42,11 @@ public class PhoneTest {
         Map<String,List<JSONObject>> delivered=new LinkedHashMap<>();
         Client sender=new Client(RuntimeEnvironment.getApplication()){
             @Override JSONObject call(String op,Object... fields)throws Exception{
+                if("group".equals(op)){
+                    JSONObject request=obj(fields);
+                    return obj("room",obj("id",request.getString("room"),"owner",A,"name",request.getString("name"),
+                        "users",request.getJSONArray("users"),"revision",1,"admins",new JSONArray(),"muted",new JSONArray(),"channel",false));
+                }
                 assertEquals("send",op);
                 JSONObject args=obj(fields);String dest=args.getString("target");
                 byte[] cipher=Box.dec.decode(args.getString("body"));
@@ -71,18 +76,19 @@ public class PhoneTest {
         sender.publish(rid,obj("text","سلام به همه"),null);
         assertEquals(69,delivered.size());
         for(String k:invited){
-            List<JSONObject> got=delivered.get(k);assertEquals(2,got.size());
-            assertEquals(70,Client.members(got.get(0).getJSONObject("spec")).size());
-            assertEquals(rid,got.get(1).getString("room"));assertEquals("سلام به همه",got.get(1).getString("text"));
+            List<JSONObject> got=delivered.get(k);assertEquals(1,got.size());
+            assertEquals(70,Client.members(sender.rooms.get(rid)).size());
+            assertEquals(rid,got.get(0).getString("room"));assertEquals("سلام به همه",got.get(0).getString("text"));
         }
         Client receiver=new Client(RuntimeEnvironment.getApplication());
         receiver.me=all.get(0);receiver.scope="recipient";receiver.initTables(SQLiteDatabase.create(null));
         key.set(receiver,Box.rand(32));receiver.users.putAll(sender.users);receiver.users.put(A,obj("user",A));
         List<JSONObject> mail=delivered.get(receiver.me);
-        JSONObject oversized=new JSONObject(mail.get(0).toString());
-        oversized.getJSONObject("spec").getJSONArray("users").put(all.get(69));
-        try{receiver.accept(A,"text",Box.id(),oversized);fail("Oversized invite");}catch(Client.Failure e){assertEquals("invalid",e.reason);}
+        JSONObject oversized=new JSONObject(sender.rooms.get(rid).toString());
+        oversized.getJSONArray("users").put(all.get(69));
+        try{receiver.roster(new JSONArray().put(oversized));fail("Oversized roster");}catch(Client.Failure e){assertEquals("invalid",e.reason);}
         assertTrue(receiver.rooms.isEmpty());
+        receiver.roster(new JSONArray().put(sender.rooms.get(rid)));
         for(JSONObject packet:mail)receiver.accept(A,"text",Box.id(),packet);
         assertEquals(1,receiver.messages(rid,10,"").size());
         receiver.close();sender.close();

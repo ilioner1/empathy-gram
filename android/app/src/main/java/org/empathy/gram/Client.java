@@ -1,6 +1,7 @@
 package org.empathy.gram;
 
 import android.content.*;
+import android.os.Build;
 import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
 import android.security.keystore.*;
@@ -80,28 +81,72 @@ class Client {
             .setUserAuthenticationRequired(true).setUserAuthenticationValidityDurationSeconds(300).build());
         return g.generateKey();
     }
-    void open(String h,String u,String password)throws Exception{
+    interface Incoming {void signal(String peer,JSONObject message);}
+    Incoming incoming=(p,m)->{};
+    JSONArray ice=new JSONArray();
+    String linkCode()throws Exception{
+        byte[] key=rand(32);
+        try{
+            String code=Base64.getUrlEncoder().withoutPadding().encodeToString(key);
+            String proof=hex(rand(32));
+            JSONObject pins=new JSONObject();
+            for(String u:users.keySet())if(trusted(u))pins.put(u,pin(u));
+            JSONObject bundle=obj("proof",proof,"identity",enc.encodeToString(identity),"pins",pins);
+            byte[] data=bundle.toString().getBytes(UTF_8);
+            try{
+                byte[] locked=wrap(true,new SecretKeySpec(key,"AES"),"link:"+scope,data);
+                call("link","ticket",fp(code),"proof",fp(proof),"bundle",enc.encodeToString(locked));
+            }finally{Arrays.fill(data,(byte)0);}
+            return code;
+        }finally{Arrays.fill(key,(byte)0);}
+    }
+    JSONObject redeem(String password,String code)throws Exception{
+        if(!code.matches("[A-Za-z0-9_-]{43}"))throw new Failure("pair");
+        byte[] key=Base64.getUrlDecoder().decode(code);
+        try{
+            String bundle=call("login","user",me,"pass",password,"ticket",fp(code)).getString("bundle");
+            byte[] data=wrap(false,new SecretKeySpec(key,"AES"),"link:"+scope,dec.decode(bundle));
+            try{return new JSONObject(new String(data,UTF_8));}finally{Arrays.fill(data,(byte)0);}
+        }finally{Arrays.fill(key,(byte)0);}
+    }
+    void open(String h,String u,String password,String code)throws Exception{
         close();
         host=domain(h);me=u.trim();scope=fp(host+"|"+me);
-        device=deviceKey();
+        device=deviceKey();JSONObject linked=null;
         if(password==null){
             String saved=prefs.getString("session",null);
             if(saved==null)throw new Failure("session");
             token=new String(wrap(false,device,"token:"+scope,dec.decode(saved)),UTF_8);
         }else{
-            token=call("login","user",me,"pass",password).getString("token");
+            String ref="proof:"+scope;
+            String savedProof=prefs.getString(ref,null),proof;
+            if(code!=null&&!code.isEmpty()){
+                linked=redeem(password,code);proof=linked.getString("proof");
+            }else proof=savedProof==null?hex(rand(32)):new String(wrap(false,device,ref,dec.decode(savedProof)),UTF_8);
+            token=call("login","user",me,"pass",password,"proof",proof,"label",Build.MODEL).getString("token");
             if(!prefs.edit().putString("session",enc.encodeToString(wrap(true,device,"token:"+scope,token.getBytes(UTF_8))))
+                    .putString(ref,enc.encodeToString(wrap(true,device,ref,proof.getBytes(UTF_8))))
                     .putString("host",host).putString("me",me).commit())throw new IOException();
         }
         JSONObject r=call("unlock");
+        ice=r.optJSONArray("ice");if(ice==null)ice=new JSONArray();
         nick=r.getString("nick");master=r.getBoolean("master");
         byte[] server=dec.decode(r.getString("share"));
         SecretKey inner=new SecretKeySpec(server,"AES");Arrays.fill(server,(byte)0);
         String saved=prefs.getString(scope,null);
         byte[] plain;
         if(saved==null){
-            if(!r.getString("pub").isEmpty())throw new Failure("device");
-            plain=join(identity(),rand(32));
+            if(linked!=null){
+                byte[] pair=dec.decode(linked.getString("identity"));
+                if(pair.length!=97||!r.getString("pub").equals(pub(pair)))throw new Failure("device");
+                plain=join(pair,rand(32));Arrays.fill(pair,(byte)0);
+                JSONObject pins=linked.getJSONObject("pins");SharedPreferences.Editor editor=prefs.edit();
+                Iterator<String> keys=pins.keys();while(keys.hasNext()){String k=keys.next();editor.putString(scope+":"+k,pins.getString(k));}
+                editor.apply();
+            }else{
+                if(!r.getString("pub").isEmpty())throw new Failure("device");
+                plain=join(identity(),rand(32));
+            }
             byte[] locked=wrap(true,device,scope,wrap(true,inner,scope,plain));
             if(!prefs.edit().putString(scope,enc.encodeToString(locked)).commit())throw new IOException();
         }else plain=wrap(false,inner,scope,wrap(false,device,scope,dec.decode(saved)));
@@ -134,7 +179,7 @@ class Client {
     void close(){
         if(identity!=null)Arrays.fill(identity,(byte)0);
         if(storage!=null)Arrays.fill(storage,(byte)0);
-        storage=identity=null;device=null;token=null;master=false;
+        storage=identity=null;ice=new JSONArray();device=null;token=null;master=false;
         if(db!=null)db.close();db=null;rooms.clear();skipped.clear();users.clear();unseen.clear();
     }
     String pin(String peer){return prefs.getString(scope+":"+peer,"");}
@@ -181,16 +226,44 @@ class Client {
         }
         String rid="r:"+id();JSONArray members=new JSONArray(chosen);members.put(me);
         JSONObject room=obj("owner",me,"users",members,"name",name,"id",rid,"channel",broadcast);
-        saveRoom(me,room);
-        JSONObject invitation=obj("from",me,"at",System.currentTimeMillis(),"op","room","spec",room,"text",name);
-        for(String user:chosen)push(user,"text",invitation);
+        JSONObject spec=call("group","action","create","room",rid,"users",members,"name",name,"channel",broadcast).getJSONObject("room");
+        saveRoom(me,spec);
         return rid;
+    }
+    static boolean role(JSONObject g,String field,String u){
+        JSONArray a=g.optJSONArray(field);if(a!=null)for(int i=0;i<a.length();i++)if(u.equals(a.optString(i)))return true;return false;
+    }
+    static boolean admin(JSONObject g,String u){return u.equals(g.optString("owner"))||role(g,"admins",u);}
+    static boolean permitted(JSONObject g,String u){
+        return g!=null&&members(g).contains(u)&&!role(g,"muted",u)&&(!g.optBoolean("channel")||admin(g,u));
+    }
+    void manage(String room,long revision,String action,String who,String name)throws Exception{
+        if("add".equals(action)&&!trusted(who))throw new Failure("key");
+        call("group","room",room,"revision",revision,"action",action,"target",who,"name",name);
+    }
+    void roster(JSONArray specs)throws Exception{
+        Map<String,JSONObject> fresh=new LinkedHashMap<>();
+        for(int i=0;i<specs.length();i++){
+            JSONObject room=specs.getJSONObject(i);String rid=room.getString("id");
+            List<String> list=members(room);
+            if(!rid.matches("r:[0-9a-f]{32}")||!list.contains(me)||!list.contains(room.getString("owner"))||
+               list.size()>capacity(room.optBoolean("channel"))||!usersAndMe().containsAll(list))throw new Failure("invalid");
+            fresh.put(rid,room);
+        }
+        if(rooms.toString().equals(fresh.toString()))return;
+        db.beginTransaction();
+        try{
+            db.delete("rooms",null,null);
+            for(String rid:fresh.keySet())db.execSQL("INSERT INTO rooms VALUES(?,?)",new Object[]{rid,local(true,rid,rid,"room",fresh.get(rid).toString().getBytes(UTF_8))});
+            db.setTransactionSuccessful();
+        }finally{db.endTransaction();}
+        rooms.clear();rooms.putAll(fresh);
     }
     List<String> destinations(String p)throws Exception{
         List<String> list;
         if(room(p)){
             JSONObject group=rooms.get(p);
-            if(group==null||group.optBoolean("channel")&&!me.equals(group.optString("owner")))throw new Failure("denied");
+            if(!permitted(group,me))throw new Failure("denied");
             list=members(group);list.remove(me);
         }else list=p.equals(me)?Collections.emptyList():Collections.singletonList(p);
         for(String user:list){
@@ -313,7 +386,11 @@ class Client {
         if(!trusted(peer))throw new Failure("key");
         String id=id();
         byte[] b=packet(true,identity,pin(peer),me,peer,kind,id,value.toString().getBytes(UTF_8));
-        call("send","target",peer,"kind",kind,"id",id,"body",enc.encodeToString(b));
+        String room=value.optString("room");JSONObject group=rooms.get(room);
+        boolean mirror=!value.optBoolean("story")&&!value.optString("op").startsWith("story")&&!"rtc".equals(kind);
+        if(group!=null){List<String> recipients=members(group);recipients.remove(me);mirror=!recipients.isEmpty()&&peer.equals(recipients.get(0));}
+        call("send","target",peer,"kind",kind,"id",id,"body",enc.encodeToString(b),"mirror",mirror,
+             "room",room,"revision",group==null?0:group.optLong("revision"));
         return id;
     }
     // Only the two verified participants can request text from their own thread.
@@ -351,7 +428,8 @@ class Client {
         db.execSQL("UPDATE requests SET id='',mark=? WHERE peer=?",new Object[]{answer.getLong("next"),peer});
         return arr.length()==0?"این گفت‌وگو در دسترس نیست":"بازیابی شد • برای پیام‌های قدیمی‌تر دوباره درخواست بده";
     }
-    void accept(String actor,String kind,String envelope,JSONObject msg)throws Exception{
+    void accept(String actor,String kind,String envelope,JSONObject msg)throws Exception{accept(actor,kind,envelope,msg,actor);}
+    void accept(String actor,String kind,String envelope,JSONObject msg,String direct)throws Exception{
         if(!actor.equals(msg.getString("from")))throw new Failure("invalid");
         String op=msg.optString("op");
         if("storyRemove".equals(op)||"storyView".equals(op)){
@@ -360,17 +438,16 @@ class Client {
         }
         boolean story=msg.optBoolean("story");
         if(story&&!stories.accept(actor,kind,msg))return;
-        String p=story?"s:"+actor:msg.optString("room",actor);
+        String p=story?"s:"+actor:msg.optString("room",direct);
         if(msg.has("room")){
             if(!room(p))throw new Failure("invalid");
             JSONObject group=rooms.get(p);
-            if(group==null)throw new Failure("pending");
-            if(!members(group).contains(actor)||group.optBoolean("channel")&&!actor.equals(group.getString("owner")))throw new Failure("invalid");
+            if(group==null)return;
+            if(!permitted(group,actor))return;
         }
         if(msg.has("op")){
             if(!kind.equals("text"))throw new Failure("invalid");
-            if(msg.optString("op").equals("room")&&!room(p))saveRoom(actor,msg.getJSONObject("spec"));
-            else applyEvent(actor,p,msg);
+            if(!"room".equals(op))applyEvent(actor,p,msg);
             return;
         }
         String mid=msg.optString("mid",envelope);
@@ -388,7 +465,7 @@ class Client {
         }else if(msg.has("data"))throw new Failure("invalid");
         msg.remove("seen");msg.remove("reactions");msg.remove("edited");
         save(mid,p,kind,msg);
-        if(story)return;
+        if(story||actor.equals(me))return;
         db.execSQL("INSERT OR IGNORE INTO unread VALUES(?,?)",new Object[]{mid,p});
     }
     String sync()throws Exception{
@@ -396,11 +473,15 @@ class Client {
         JSONObject r=call("sync");JSONArray list=r.getJSONArray("users"),mail=r.getJSONArray("mail");
         users.clear();unseen.clear();
         for(int i=0;i<list.length();i++){JSONObject u=list.getJSONObject(i);users.put(u.getString("user"),u);}
+        nick=r.optString("nick",nick);
+        roster(r.getJSONArray("rooms"));
         String status="";int processed=0;
         for(int i=0;i<mail.length();i++){
             check();
             JSONObject item=mail.getJSONObject(i);
-            String peer=item.getString("sender"),kind=item.getString("kind"),id=item.getString("id");
+            String from=item.getString("sender"),dest=item.getString("dest"),kind=item.getString("kind"),id=item.getString("id");
+            String peer=me.equals(from)?dest:from;
+            if(!me.equals(from)&&!me.equals(dest))continue;
             if(!trusted(peer)){unseen.put(peer,unseen.getOrDefault(peer,0)+1);continue;}
             if(skipped.contains(id)||processed>=12)continue;
             processed++;
@@ -409,13 +490,14 @@ class Client {
             }
             try{
                 byte[] b=dec.decode(call("fetch","id",id).getString("body"));
-                byte[] decrypted=packet(false,identity,pin(peer),peer,me,kind,id,b);
+                byte[] decrypted=packet(false,identity,pin(peer),from,dest,kind,id,b);
                 JSONObject msg=new JSONObject(new String(decrypted,UTF_8));
+                if(kind.equals("rtc")&&!from.equals(me))incoming.signal(peer,msg);
                 if(kind.equals("ask"))reply(peer,id,msg);
                 db.beginTransaction();
                 try{
                     if(kind.equals("history")||kind.equals("missing"))status=restore(peer,msg);
-                    else if(kind.equals("text")||kind.equals("file"))accept(peer,kind,id,msg);
+                    else if(kind.equals("text")||kind.equals("file"))accept(from,kind,id,msg,peer);
                     db.execSQL("INSERT OR IGNORE INTO received VALUES(?)",new Object[]{id});
                     db.setTransactionSuccessful();
                 }finally{db.endTransaction();}

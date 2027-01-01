@@ -37,7 +37,7 @@ public class LiveTest {
         }
         void start(JSONObject account)throws Exception{
             scope=me=account.getString("user");
-            token=call("login","user",me,"pass",account.getString("pass")).getString("token");
+            token=call("login","proof",Box.hex(Box.rand(32)),"user",me,"pass",account.getString("pass")).getString("token");
             byte[] pair=Box.identity();
             Field identity=Client.class.getDeclaredField("identity");identity.setAccessible(true);identity.set(this,pair);
             Field key=Client.class.getDeclaredField("storage");key.setAccessible(true);key.set(this,Box.rand(32));
@@ -57,8 +57,27 @@ public class LiveTest {
             assertEquals("آزمایش",b.users.get(a.me).getString("nick"));
             String print=a.fingerprint(b.me);assertEquals(print,b.fingerprint(a.me));
             a.verify(b.me,print);b.verify(a.me,print);
+            String code=a.linkCode();Phone paired=new Phone();paired.scope=paired.me=a.me;
+            JSONObject bundle=paired.redeem(new JSONObject(new String(Files.readAllBytes(Paths.get(path)),UTF_8)).getString("pass"),code);
+            JSONObject root=new JSONObject(new String(Files.readAllBytes(Paths.get(path)),UTF_8));
+            paired.token=paired.call("login","user",a.me,"pass",root.getString("pass"),"proof",bundle.getString("proof")).getString("token");
+            Field linkedId=Client.class.getDeclaredField("identity");linkedId.setAccessible(true);
+            linkedId.set(paired,Box.dec.decode(bundle.getString("identity")));
+            Field localKey=Client.class.getDeclaredField("storage");localKey.setAccessible(true);localKey.set(paired,Box.rand(32));
+            paired.initTables(SQLiteDatabase.create(null));paired.sync();
+            assertEquals(2,a.call("devices").getJSONArray("list").length());
+            assertEquals(a.fingerprint(b.me),paired.fingerprint(b.me));
             a.publish(b.me,obj("text","پیام آزمایشی"),null);
+            paired.sync();assertEquals("پیام آزمایشی",paired.messages(b.me,10,"").get(0).getString("text"));
             b.sync();assertEquals("پیام آزمایشی",b.messages(a.me,10,"").get(0).getString("text"));
+            String room=a.createRoom("آزمون",Collections.singletonList(b.me),false);
+            a.sync();b.sync();assertTrue(b.rooms.containsKey(room));
+            a.manage(room,1,"promote",b.me,"");b.sync();assertTrue(Client.admin(b.rooms.get(room),b.me));
+            b.manage(room,2,"rename","","Updated");a.sync();assertEquals("Updated",a.rooms.get(room).getString("name"));
+            a.publish(room,obj("text","group"),null);b.sync();assertEquals(1,b.messages(room,10,"").size());
+            final String[] signal={""};b.incoming=(peer,s)->signal[0]=s.optString("sdp");
+            a.push(b.me,"rtc",obj("from",a.me,"sid",Box.id(),"type","offer","sdp","call-test"));b.sync();assertEquals("call-test",signal[0]);
+            a.call("revoke","id",Box.fp(bundle.getString("proof")));paired.close();
             a.stories.post(Collections.singletonList(b.me),"آزمایش استوری","",null,1);
             b.sync();JSONObject story=b.stories.feed().get(0);
             assertEquals("آزمایش استوری",story.getString("text"));assertFalse(story.has("audience"));
