@@ -1,3 +1,5 @@
+mod devices;
+mod groups;
 mod store;
 use anyhow::{ensure,Result};
 use argon2::{Argon2,PasswordHasher,PasswordVerifier,PasswordHash,password_hash::SaltString};
@@ -64,15 +66,14 @@ impl App{
             if !valid || record.is_none(){return Ok(err("auth"))}
             let banned=record.unwrap().1;
             if banned>t{return Ok(blocked(banned))}
-            let token=hex::encode(random());
-            db.execute("UPDATE users SET token=?1,expires=?2 WHERE name=?3",params![digest(&token),t+LIFE,user])?;
-            return Ok(json!({"token":token,"expires":t+LIFE}))
+            return devices::login(db,&v,user,t)
         }
+        if op=="poll"{return devices::poll(db,field(&v,"wake"),t)}
         let tok=field(&v,"token");
         if tok.len()!=64{return Ok(err("session"))}
-        let account=db.query_row("SELECT name,master,until_ts,pub,share,nickname FROM users WHERE token=?1 AND expires>?2",params![digest(tok),t],|r|Ok((r.get::<_,String>(0)?,r.get::<_,bool>(1)?,r.get::<_,i64>(2)?,r.get::<_,Option<String>>(3)?,r.get::<_,String>(4)?,r.get::<_,String>(5)?))).optional()?;
-        let Some((me,master,ban,key,share,nick))=account else{return Ok(err("session"))};
-        if op=="logout"{db.execute("UPDATE users SET token=NULL WHERE name=?1",[&me])?;return Ok(json!({}))}
+        let account=db.query_row("SELECT u.name,u.master,u.until_ts,u.pub,u.share,u.nickname,d.id,d.primary_device FROM users u JOIN devices d ON d.account=u.name WHERE d.session=?1 AND d.expiry>?2",params![digest(tok),t],|r|Ok((r.get::<_,String>(0)?,r.get::<_,bool>(1)?,r.get::<_,i64>(2)?,r.get::<_,Option<String>>(3)?,r.get::<_,String>(4)?,r.get::<_,String>(5)?,r.get::<_,String>(6)?,r.get::<_,bool>(7)?))).optional()?;
+        let Some((me,master,ban,key,share,nick,dev,primary))=account else{return Ok(err("session"))};
+        if op=="logout"{db.execute("UPDATE devices SET session=NULL,wake=NULL WHERE id=?1",[&dev])?;return Ok(json!({}))}
         if ban>t{return Ok(blocked(ban))}
         if op=="unlock"{return Ok(json!({"share":share,"pub":key.unwrap_or_default(),"master":master,"nick":nick}))}
         if op=="bind"&&key.is_none(){
@@ -83,6 +84,8 @@ impl App{
         }
         if key.is_none(){return Ok(err("key"))}
         match op{
+            "devices"|"revoke"|"link"|"cancelLink"|"watch"|"unwatch"=>devices::manage(db,&v,&me,&dev,primary,t),
+            "group"=>groups::change(db,&v,&me,t),
             "profile"=>{
                 let name=field(&v,"nick").trim();
                 if name.is_empty() || name.chars().count()>36 || name.chars().any(char::is_control) {return Ok(err("invalid"))}
@@ -105,20 +108,32 @@ impl App{
                     users.push(json!({"user":r.get::<_,String>(0)?,"nick":r.get::<_,String>(1)?,"pub":r.get::<_,String>(2)?,
                         "ban":if end==PERM{"permanent"}else if end>t{"temporary"}else{""}}));
                 }
-                let mut q=db.prepare("SELECT id,sender,kind FROM mail WHERE dest=?1 AND expires>?2 ORDER BY created,rowid LIMIT 1000")?;
-                let mut rows=q.query(params![me,t])?;
+                let mut q=db.prepare("SELECT m.id,m.sender,m.kind,m.dest FROM mail m JOIN delivery d ON m.id=d.envelope WHERE d.device=?1 AND m.expires>?2 ORDER BY (kind='rtc') DESC,m.created,m.rowid LIMIT 1000")?;
+                let mut rows=q.query(params![dev,t])?;
                 while let Some(r)=rows.next()?{
-                    inbox.push(json!({"id":r.get::<_,String>(0)?,"sender":r.get::<_,String>(1)?,"kind":r.get::<_,String>(2)?}));
+                    inbox.push(json!({"id":r.get::<_,String>(0)?,"sender":r.get::<_,String>(1)?,"kind":r.get::<_,String>(2)?,"dest":r.get::<_,String>(3)?}));
                 }
-                Ok(json!({"users":users,"mail":inbox}))
+                Ok(json!({"users":users,"mail":inbox,"rooms":groups::list(db,&me)?,"nick":nick}))
             }
             "send"=>{
+                let kind=field(&v,"kind");
+                if !groups::allowed(db,&v,&me,target)?{return Ok(err("stale"))}
                 let body=B64.decode(field(&v,"body"))?;
-                let status=s.send(id,&me,target,field(&v,"kind"),t,&body)?;
-                if status=="ok"{Ok(json!({}))}else{Ok(err(status))}
+                let status=s.send(id,&me,target,kind,t,&body)?;
+                if status!="ok"{return Ok(err(status))}
+                let mirror=v["mirror"]==true&&matches!(kind,"text"|"file");
+                let n=db.execute("INSERT INTO delivery SELECT ?1,id FROM devices WHERE account=?2 OR (?3 AND account=?4 AND id<>?5)",params![id,target,mirror,me,dev])?;
+                if n==0{s.ack(id,target)?;return Ok(err("unavailable"))}
+                Ok(json!({}))
             }
-            "fetch"=>match s.fetch(id,&me,t)?{Some(b)=>Ok(json!({"body":B64.encode(b)})),None=>Ok(err("gone"))},
-            "ack"=>{s.ack(id,&me)?;Ok(json!({}))},
+            "fetch"|"ack"=>{
+                let dest:Option<String>=db.query_row("SELECT m.dest FROM mail m JOIN delivery d ON m.id=d.envelope WHERE m.id=?1 AND d.device=?2",params![id,dev],|r|r.get(0)).optional()?;
+                let Some(dest)=dest else{return Ok(err("gone"))};
+                if op=="fetch"{return match s.fetch(id,&dest,t)?{Some(b)=>Ok(json!({"body":B64.encode(b)})),None=>Ok(err("gone"))}}
+                db.execute("DELETE FROM delivery WHERE device=?1 AND envelope=?2",params![dev,id])?;
+                if !db.query_row("SELECT EXISTS(SELECT 1 FROM delivery WHERE envelope=?1)",[id],|r|r.get::<_,bool>(0))?{s.ack(id,&dest)?;}
+                Ok(json!({}))
+            }
             _=>Ok(err("denied"))
         }
     }
@@ -168,7 +183,7 @@ mod tests{
         let mut app=App{store:Store::open(tmp.path()).unwrap(),minute:0,attempts:0,dummy:hash("unused").unwrap()};
         let a=create(&app.store,"admin",true).unwrap();
         assert!(create(&app.store,"second",true).is_err());
-        let login=|a:&V|json!({"op":"login","user":a["user"],"pass":a["pass"]});
+        let login=|a:&V|json!({"op":"login","proof":hex::encode(random()),"user":a["user"],"pass":a["pass"]});
         let access=app.run(login(&a),100).unwrap();
         let tok=&access["token"];
         let mut pk=[1u8;65];pk[0]=4;

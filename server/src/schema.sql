@@ -18,3 +18,27 @@ CREATE TABLE IF NOT EXISTS mail(
 CREATE INDEX IF NOT EXISTS inbox ON mail(dest,created);
 CREATE INDEX IF NOT EXISTS ttl ON mail(expires);
 CREATE INDEX IF NOT EXISTS oldest ON mail(kind,created);
+
+CREATE TABLE IF NOT EXISTS devices(
+ id TEXT PRIMARY KEY, account TEXT NOT NULL REFERENCES users(name),
+ label TEXT NOT NULL, primary_device INTEGER NOT NULL,
+ session TEXT UNIQUE, expiry INTEGER NOT NULL, wake TEXT UNIQUE, last_login INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS by_account ON devices(account);
+CREATE TABLE IF NOT EXISTS links(
+ account TEXT PRIMARY KEY REFERENCES users(name), ticket TEXT UNIQUE, proof TEXT, bundle TEXT, expiry INTEGER
+);
+CREATE TABLE IF NOT EXISTS delivery(
+ envelope TEXT REFERENCES mail(id) ON DELETE CASCADE,
+ device TEXT REFERENCES devices(id) ON DELETE CASCADE,
+ PRIMARY KEY(device,envelope)
+);
+CREATE INDEX IF NOT EXISTS by_envelope ON delivery(envelope);
+CREATE TABLE IF NOT EXISTS groups_live(
+ id TEXT PRIMARY KEY, owner TEXT REFERENCES users(name), revision INTEGER NOT NULL, spec TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS roster(
+ room TEXT REFERENCES groups_live(id) ON DELETE CASCADE, member TEXT REFERENCES users(name),
+ PRIMARY KEY(room,member)
+);
+CREATE INDEX IF NOT EXISTS my_rooms ON roster(member);

@@ -9,7 +9,7 @@ pub struct Store { pub db:Connection, media:PathBuf }
 
 pub fn deadline(kind:&str,now:i64)->Result<i64>{
     Ok(now+match kind{
-        "file"=>7200, "text"=>86400, "ask"=>3600, "history"|"missing"=>300,
+        "rtc"=>90,"file"=>7200, "text"=>86400, "ask"=>3600, "history"|"missing"=>300,
         _=>anyhow::bail!("bad type")
     })
 }
@@ -22,6 +22,7 @@ impl Store{
         fs::create_dir_all(&media)?;
         let db=Connection::open(root.join("eg.sqlite"))?;
         db.execute_batch(include_str!("schema.sql"))?;
+        db.execute("DELETE FROM mail WHERE NOT EXISTS (SELECT 1 FROM delivery WHERE envelope=mail.id) AND EXISTS (SELECT 1 FROM devices WHERE account=mail.dest)",[])?;
         // Resolve a crash between file creation/removal and metadata commit.
         for entry in fs::read_dir(&media)? {
             let path=entry?.path();
@@ -43,6 +44,8 @@ impl Store{
         Ok(())
     }
     pub fn collect(&self,now:i64)->Result<()>{
+        self.db.execute("DELETE FROM links WHERE expiry<=?1",[now])?;
+        self.db.execute("UPDATE devices SET session=NULL,wake=NULL WHERE expiry<=?1 AND session IS NOT NULL",[now])?;
         self.db.execute("UPDATE users SET token=NULL WHERE token IS NOT NULL AND expires<=?1",[now])?;
         self.db.execute("DELETE FROM mail WHERE expires<=?1 AND kind!='file'",[now])?;
         loop {
@@ -71,7 +74,7 @@ impl Store{
         ensure!(super::valid_id(id));
         let exp=deadline(kind,now)?;
         let file=kind=="file";
-        if bytes.len()>match kind{"file"=>3_150_000,"history"=>512_000,"text"=>32_768,_=>2048} || bytes.len()<28 {return Ok("size")}
+        if bytes.len()>match kind{"rtc"=>131072,"file"=>3_150_000,"history"=>512_000,"text"=>32_768,_=>2048} || bytes.len()<28 {return Ok("size")}
         if sender==dest || !self.db.query_row("SELECT EXISTS(SELECT 1 FROM users WHERE name=?1 AND pub IS NOT NULL AND until_ts<=?2)",params![dest,now],|r|r.get::<_,bool>(0))?{return Ok("unavailable")}
         if self.db.query_row("SELECT EXISTS(SELECT 1 FROM mail WHERE id=?1)",[id],|r|r.get::<_,bool>(0))? {return Ok("duplicate")}
         if self.db.query_row("SELECT COUNT(*) FROM mail WHERE sender=?1",[sender],|r|r.get::<_,i64>(0))?>=1000{return Ok("quota")}

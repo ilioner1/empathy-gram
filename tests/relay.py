@@ -21,7 +21,7 @@ def call(op, token=None, **args):
 
 
 def bind(creds):
-    tok = call("login", **creds)["token"]
+    tok = call("login", proof=secrets.token_hex(32), **creds)["token"]
     pub = base64.b64encode(b"\x04"+secrets.token_bytes(64)).decode()
     assert not call("bind",tok,pub=pub)
     assert call("unlock",tok)["pub"] == pub
@@ -67,6 +67,45 @@ with tempfile.TemporaryDirectory(dir="/dev/shm") as home:
             assert not call("sync",b)["mail"]
             assert call("fetch",b,id=mid)=={"error":"gone"}
             assert not os.listdir(os.path.join(home,"media"))
+        import hashlib
+        digest=lambda s:hashlib.sha256(s.encode()).hexdigest()
+        proof=secrets.token_hex(32)
+        ticket=secrets.token_hex(32)
+        assert call("login",proof=proof,**user)=={"error":"device"}
+        assert not call("link",b,ticket=ticket,proof=digest(proof),bundle="X"*120)
+        assert call("login",ticket=ticket,**user)["bundle"]=="X"*120
+        b2=call("login",proof=proof,**user)["token"]
+        assert call("login",ticket=ticket,**user)=={"error":"pair"}
+        assert call("link",b2,ticket=ticket,proof=digest(proof),bundle="X"*120)=={"error":"denied"}
+        wake=call("watch",b2)["wake"]
+        assert call("sync",wake)=={"error":"session"}
+        for kind in ["text","rtc","file"]:
+            mid=secrets.token_hex(16)
+            assert not call("send",a,target=user["user"],kind=kind,id=mid,body=data)
+            assert call("poll",wake=wake)["call"]==(kind=="rtc")
+            assert not call("ack",b,id=mid)
+            assert call("fetch",b,id=mid)=={"error":"gone"}
+            assert call("fetch",b2,id=mid)["body"]==data
+            assert not call("ack",b2,id=mid)
+        assert not call("revoke",b,id=digest(proof))
+        assert call("unlock",b2)=={"error":"session"}
+        assert call("poll",wake=wake)=={"error":"session"}
+        assert call("login",proof=proof,**user)=={"error":"device"}
+        room="r:"+secrets.token_hex(16)
+        members=[admin["user"],user["user"]]
+        group=lambda tok,act,rev,**kw:call("group",tok,action=act,room=room,revision=rev,**kw)
+        assert group(a,"create",0,users=members,name="Group")["room"]["revision"]==1
+        assert group(b,"promote",1,target=user["user"])=={"error":"denied"}
+        assert group(a,"promote",1,target=user["user"])["room"]["revision"]==2
+        assert group(b,"rename",2,name="Updated")["room"]["revision"]==3
+        assert group(a,"demote",3,target=user["user"])["room"]["revision"]==4
+        assert group(a,"mute",4,target=user["user"])["room"]["revision"]==5
+        assert call("send",b,target=admin["user"],kind="text",id=secrets.token_hex(16),body=data,room=room,revision=5)=={"error":"stale"}
+        assert group(a,"remove",5,target=user["user"])["room"]["revision"]==6
+        assert not call("sync",b)["rooms"]
+        assert group(a,"add",6,target=user["user"])["room"]["revision"]==7
+        assert not group(b,"leave",7)
+        assert not group(a,"delete",8)
         for mode,expected in [("hours","temporary"),("days","temporary"),("forever","permanent")]:
             assert "until" in call("ban",a,target=user["user"],mode=mode,amount=1)
             assert call("unlock",b)=={"error":expected}
