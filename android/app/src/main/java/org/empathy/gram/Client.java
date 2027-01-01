@@ -30,6 +30,7 @@ class Client {
             return out.toByteArray();
         }
     }
+    final Stories stories=new Stories(this);
     final SharedPreferences prefs;
     final Context context;
     SQLiteDatabase db;
@@ -120,6 +121,7 @@ class Client {
         db.execSQL("CREATE TABLE IF NOT EXISTS rooms(id TEXT PRIMARY KEY,body BLOB)");
         db.execSQL("CREATE TABLE IF NOT EXISTS unread(id TEXT PRIMARY KEY,peer TEXT)");
         db.execSQL("CREATE TABLE IF NOT EXISTS parts(peer TEXT,mid TEXT,n INTEGER,stamp INTEGER,b BLOB,PRIMARY KEY(peer,mid,n))");
+        stories.setup();
         db.execSQL("CREATE TABLE IF NOT EXISTS drafts(peer TEXT PRIMARY KEY,b BLOB)");
         try(Cursor c=db.rawQuery("SELECT id,body FROM rooms",null)){
             while(c.moveToNext()){
@@ -200,7 +202,7 @@ class Client {
     void save(String mid,String peer,String kind,JSONObject m)throws Exception{
         if(!valid(mid))throw new Failure("invalid");
         String from=m.getString("from");
-        if(!from.equals(me)&&!from.equals(peer)&&!(room(peer)&&rooms.containsKey(peer)&&members(rooms.get(peer)).contains(from)))throw new Failure("invalid");
+        if(!from.equals(me)&&!from.equals(peer)&&!peer.equals("s:"+from)&&!(room(peer)&&rooms.containsKey(peer)&&members(rooms.get(peer)).contains(from)))throw new Failure("invalid");
         byte[] data=m.toString().getBytes(UTF_8);
         if(data.length>60000)throw new Failure("size");
         db.execSQL("INSERT OR IGNORE INTO log VALUES(?,?,?,?,?)",new Object[]{mid,peer,m.getLong("at"),kind,local(true,mid,peer,kind,data)});
@@ -300,7 +302,7 @@ class Client {
     }
     void read(String p)throws Exception{
         if(p.isEmpty())return;
-        if(!room(p)&&trusted(p)&&users.get(p).optString("ban").isEmpty()){
+        if(prefs.getBoolean(scope+"/receipts",true)&&!room(p)&&trusted(p)&&users.get(p).optString("ban").isEmpty()){
             try(Cursor c=db.rawQuery("SELECT id FROM unread WHERE peer=? ORDER BY rowid DESC LIMIT 1",new String[]{p})){
                 if(c.moveToFirst())push(p,"text",obj("from",me,"op","read","target",c.getString(0),"text","","at",System.currentTimeMillis()));
             }
@@ -351,7 +353,14 @@ class Client {
     }
     void accept(String actor,String kind,String envelope,JSONObject msg)throws Exception{
         if(!actor.equals(msg.getString("from")))throw new Failure("invalid");
-        String p=msg.optString("room",actor);
+        String op=msg.optString("op");
+        if("storyRemove".equals(op)||"storyView".equals(op)){
+            if(!kind.equals("text"))throw new Failure("invalid");
+            stories.event(actor,msg);return;
+        }
+        boolean story=msg.optBoolean("story");
+        if(story&&!stories.accept(actor,kind,msg))return;
+        String p=story?"s:"+actor:msg.optString("room",actor);
         if(msg.has("room")){
             if(!room(p))throw new Failure("invalid");
             JSONObject group=rooms.get(p);
@@ -379,9 +388,11 @@ class Client {
         }else if(msg.has("data"))throw new Failure("invalid");
         msg.remove("seen");msg.remove("reactions");msg.remove("edited");
         save(mid,p,kind,msg);
+        if(story)return;
         db.execSQL("INSERT OR IGNORE INTO unread VALUES(?,?)",new Object[]{mid,p});
     }
     String sync()throws Exception{
+        stories.prune(System.currentTimeMillis());
         JSONObject r=call("sync");JSONArray list=r.getJSONArray("users"),mail=r.getJSONArray("mail");
         users.clear();unseen.clear();
         for(int i=0;i<list.length();i++){JSONObject u=list.getJSONObject(i);users.put(u.getString("user"),u);}

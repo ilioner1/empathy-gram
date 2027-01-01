@@ -1,0 +1,80 @@
+package org.empathy.gram;
+
+import android.database.sqlite.SQLiteDatabase;
+import java.lang.reflect.Field;
+import java.net.*;
+import java.util.*;
+import java.io.*;
+import java.nio.file.*;
+import org.json.*;
+import org.junit.*;
+import org.junit.runner.RunWith;
+import org.robolectric.*;
+import org.robolectric.annotation.*;
+import static java.nio.charset.StandardCharsets.UTF_8;
+import static org.junit.Assert.*;
+import static org.empathy.gram.Client.obj;
+
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk=34)
+public class LiveTest {
+    // Loopback transport in the test source set only. No cleartext paths in the app.
+    static class Phone extends Client{
+        Phone(){super(RuntimeEnvironment.getApplication());}
+        @Override JSONObject call(String op,Object... fields)throws Exception{
+            JSONObject request=obj(fields).put("op",op);
+            if(token!=null)request.put("token",token);
+            HttpURLConnection h=(HttpURLConnection)new URL("http://127.0.0.1:8787/v1").openConnection();
+            h.setDoOutput(true);h.setRequestMethod("POST");h.setConnectTimeout(5000);h.setReadTimeout(10000);
+            h.setRequestProperty("Content-Type","application/json");
+            try{
+                try(OutputStream os=h.getOutputStream()){os.write(request.toString().getBytes(UTF_8));}
+                JSONObject result=new JSONObject(new String(limited(h.getInputStream(),4800000),UTF_8));
+                if(result.has("error"))throw new Failure(result.getString("error"));
+                return result;
+            }finally{h.disconnect();}
+        }
+        void start(JSONObject account)throws Exception{
+            scope=me=account.getString("user");
+            token=call("login","user",me,"pass",account.getString("pass")).getString("token");
+            byte[] pair=Box.identity();
+            Field identity=Client.class.getDeclaredField("identity");identity.setAccessible(true);identity.set(this,pair);
+            Field key=Client.class.getDeclaredField("storage");key.setAccessible(true);key.set(this,Box.rand(32));
+            call("bind","pub",Box.pub(pair));initTables(SQLiteDatabase.create(null));
+        }
+    }
+    @Test public void twoPhonesThroughRust()throws Exception{
+        String path=System.getenv("EG_TEST_CREDS");
+        if("1".equals(System.getenv("EG_ANDROID_INTEGRATION")))assertNotNull(path);
+        Assume.assumeNotNull(path);
+        Phone a=new Phone(),b=new Phone();
+        try{
+            a.start(new JSONObject(Files.readString(Paths.get(path))));
+            b.start(a.call("create","nick","مخاطب"));
+            a.call("profile","nick","آزمایش");
+            a.sync();b.sync();
+            assertEquals("آزمایش",b.users.get(a.me).getString("nick"));
+            String print=a.fingerprint(b.me);assertEquals(print,b.fingerprint(a.me));
+            a.verify(b.me,print);b.verify(a.me,print);
+            a.publish(b.me,obj("text","پیام آزمایشی"),null);
+            b.sync();assertEquals("پیام آزمایشی",b.messages(a.me,10,"").get(0).getString("text"));
+            a.stories.post(Collections.singletonList(b.me),"آزمایش استوری","",null,1);
+            b.sync();JSONObject story=b.stories.feed().get(0);
+            assertEquals("آزمایش استوری",story.getString("text"));assertFalse(story.has("audience"));
+            b.stories.view(story);a.sync();
+            assertTrue(a.stories.feed().get(0).getJSONObject("views").has(b.me));
+            a.stories.remove(story.getString("id"));b.sync();
+            assertTrue(b.stories.feed().isEmpty());assertTrue(a.stories.feed().isEmpty());
+            byte[] photo=Box.rand(Client.PART+123);
+            b.stories.post(Collections.singletonList(a.me),"دو قطعه","image/jpeg",photo,2);
+            a.sync();JSONObject media=a.stories.feed().get(0);
+            assertArrayEquals(photo,a.attachment("s:"+b.me,media.getString("id")));
+            assertEquals(0,a.call("sync").getJSONArray("mail").length());
+            assertEquals(1,b.messages(a.me,10,"").size());
+            a.stories.prune(System.currentTimeMillis()+Stories.DAY+1000);
+            assertTrue(a.stories.feed().isEmpty());
+            assertNull(a.get("s:"+b.me,media.getString("id")));
+            try{a.call("profile","nick"," ");fail();}catch(Client.Failure e){assertEquals("invalid",e.reason);}
+        }finally{a.close();b.close();}
+    }
+}

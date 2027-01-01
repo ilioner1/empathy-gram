@@ -45,6 +45,13 @@ with tempfile.TemporaryDirectory(dir="/dev/shm") as home:
                 break
             except OSError:
                 time.sleep(.1)
+        if os.environ.get("EG_ANDROID_INTEGRATION") == "1":
+            with tempfile.NamedTemporaryFile(mode="w",dir=home,encoding="utf-8") as fixture:
+                json.dump(admin, fixture)
+                fixture.flush()
+                subprocess.run(["gradle","--no-daemon","-p","android",":app:testDebugUnitTest"],check=True,
+                               env=dict(os.environ, EG_TEST_CREDS=fixture.name))
+            raise SystemExit(0)
         a = bind(admin)
         user = call("create",a,nick="Test")
         b = bind(user)

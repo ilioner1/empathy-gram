@@ -83,6 +83,12 @@ impl App{
         }
         if key.is_none(){return Ok(err("key"))}
         match op{
+            "profile"=>{
+                let name=field(&v,"nick").trim();
+                if name.is_empty() || name.chars().count()>36 || name.chars().any(char::is_control) {return Ok(err("invalid"))}
+                db.execute("UPDATE users SET nickname=?1 WHERE name=?2",params![name,me])?;
+                Ok(json!({"nick":name}))
+            }
             "create" if master=>create(s,field(&v,"nick"),false),
             "ban" if master=>{
                 let Some(end)=until(field(&v,"mode"),v["amount"].as_i64().unwrap_or(0),t) else{return Ok(err("duration"))};
