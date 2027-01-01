@@ -64,6 +64,12 @@ public class MediaCheck extends Instrumentation {
                 if((screen.getWindow().getAttributes().flags & android.view.WindowManager.LayoutParams.FLAG_SECURE)!=0)
                     throw new AssertionError("Main window is still secure");
             });
+            // Exercise the production Keystore configuration without a lock-screen credential.
+            if(screen.root.findViewWithTag("linkCode")!=null)throw new AssertionError("Unexpected pairing form");
+            byte[] sample=Box.rand(32);
+            byte[] sealed=Box.wrap(true,screen.client.deviceKey(),"instrumentation",sample);
+            if(!Arrays.equals(sample,Box.wrap(false,screen.client.deviceKey(),"instrumentation",sealed)))
+                throw new AssertionError("Keystore round trip failed");
             boolean visible=false;
             for(int attempt=0;attempt<6&&!visible;attempt++){
                 Thread.sleep(500);
@@ -87,7 +93,7 @@ public class MediaCheck extends Instrumentation {
             }
             runOnMainSync(()->{left.finish(false,"");right.finish(false,"");screen.finish();});
             boolean ok=ice.get()&&audio.get()&&video.get();
-            Bundle result=new Bundle();result.putString("screenshot","visible");result.putString("media","ice="+ice.get()+" audio="+audio.get()+" video="+video.get());
+            Bundle result=new Bundle();result.putString("keystore","no_prompt");result.putString("screenshot","visible");result.putString("media","ice="+ice.get()+" audio="+audio.get()+" video="+video.get());
             finish(ok?Activity.RESULT_OK:Activity.RESULT_CANCELED,result);
         }catch(Throwable e){Bundle b=new Bundle();b.putString("failure",e.toString());finish(0,b);}
     }

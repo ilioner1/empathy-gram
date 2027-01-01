@@ -59,18 +59,25 @@ with tempfile.TemporaryDirectory(dir="/dev/shm") as home:
         a = bind(admin)
         user = call("create",a,nick="Test")
         b = bind(user)
-        # Reproduce the 0.4 schema inside the temporary fixture. Verify both logins survive.
+        # Reproduce the 0.4 schema inside the temporary fixture. Verify both passwords still work after an uninstall.
         import sqlite3
         proc.terminate()
         proc.wait(timeout=10)
         before=sqlite3.connect(os.path.join(home,"eg.sqlite"))
         assert before.execute("SELECT COUNT(*) FROM handles").fetchone()==(0,)
         before.execute("DROP TABLE handles")
+        before.execute("DROP TABLE wrapped_keys")
+        before.execute("DROP TABLE device_keys")
+        before.execute("UPDATE devices SET primary_device=1")
+        assert before.execute("SELECT COUNT(*) FROM users WHERE pub IS NOT NULL").fetchone()==(2,)
         before.commit()
         before.close()
         proc=subprocess.Popen([binary,"serve"],env=env)
         for attempt in range(100):
             try:
+                assert call("unlock",a)=={"error":"session"}
+                a=bind(admin)
+                b=bind(user)
                 assert call("unlock",a)["master"] is True
                 assert call("sync",b)["handle"]==""
                 break
@@ -78,7 +85,7 @@ with tempfile.TemporaryDirectory(dir="/dev/shm") as home:
                 time.sleep(.1)
         else:
             raise RuntimeError("upgrade test relay failed to start")
-        print("0.4 upgrade retained both sessions and master")
+        print("0.4 migration: master and user re-enrolled after uninstall, without prior phone or pairing code")
         assert call("handle",a,handle="@Alice_23")=={"handle":"alice_23"}
         assert call("handle",b,handle="alice_23")=={"error":"taken"}
         for bad in ["@", "124z", "a" * 33, "a b!", "ADMIN", "xx"]:
@@ -153,6 +160,11 @@ with tempfile.TemporaryDirectory(dir="/dev/shm") as home:
             assert call("unlock",b)=={"error":expected}
         call("ban",a,target=user["user"],mode="lift")
         assert "users" in call("sync",b)
+        for _ in range(5):
+            latest=bind(user)
+        assert len(call("devices",latest)["list"])==4
+        assert call("unlock",b)=={"error":"session"}
+        b=latest
         call("logout",b)
         assert call("sync",b)=={"error":"session"}
         print("Relay HTTP test passed: bootstrap, 2 logins, permissions, all 5 message types, ACK and bans.")

@@ -69,6 +69,7 @@ jobs:
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$apk"
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" > /tmp/metadata
           grep -E '^(package:|sdkVersion:|targetSdkVersion:|launchable-activity:)' /tmp/metadata
+          grep -q "package: name='org.empathy.gram' versionCode='8' versionName='0.6.0-test'" /tmp/metadata
           if grep -q application-debuggable /tmp/metadata; then exit 1; fi
           unzip -l "$apk" | grep 'lib/arm64-v8a/libegcore.so'
           unzip -l "$apk" | grep 'lib/x86_64/libegcore.so'
@@ -131,7 +132,7 @@ jobs:
           adb install -g android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
           adb logcat -c
           timeout 110 adb shell am instrument -w org.empathy.gram.test/org.empathy.gram.MediaCheck | tee /tmp/media-check || true
-          if ! grep -q 'screenshot=visible' /tmp/media-check || ! grep -q 'ice=true audio=true video=true' /tmp/media-check; then
+          if ! grep -q 'keystore=no_prompt' /tmp/media-check || ! grep -q 'screenshot=visible' /tmp/media-check || ! grep -q 'ice=true audio=true video=true' /tmp/media-check; then
             adb logcat -d -t 8000 | grep -Ei 'AndroidRuntime|webrtc|empathy.gram|crash|MediaCheck|FATAL' | tail -280
             exit 1
           fi
