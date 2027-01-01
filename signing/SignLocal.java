@@ -17,9 +17,10 @@ public final class SignLocal {
         var signer=new ApkSigner.SignerConfig.Builder("empathy",key,List.of(cert)).build();
         var output=new File(args[2]);
         new ApkSigner.Builder(List.of(signer)).setInputApk(new File(args[1])).setOutputApk(output)
+            .setAlignmentPreserved(true).setLibraryPageAlignmentBytes(16384)
             .setV1SigningEnabled(false).setV2SigningEnabled(true).setV3SigningEnabled(true)
             .setV4SigningEnabled(false).build().sign();
-        var result=new ApkVerifier.Builder(output).build().verify();
+        var result=new ApkVerifier.Builder(output).setMinCheckedPlatformVersion(24).build().verify();
         if(!result.isVerified()||!result.isVerifiedUsingV2Scheme()||!result.isVerifiedUsingV3Scheme()||
             !result.getSignerCertificates().equals(List.of(cert)))throw new SecurityException("Invalid signed APK: "+result.getErrors());
         System.out.println("Verified APK v2 + v3, signer SHA-256 "+hash);
