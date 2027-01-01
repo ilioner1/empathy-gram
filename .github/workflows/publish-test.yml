@@ -1,0 +1,63 @@
+name: Publish tested Empathy Gram 0.4.1
+on:
+  push:
+    branches: [publish-v0.4.1-test]
+    paths: ['.github/workflows/publish-test.yml']
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    if: github.repository == 'ilioner1/empathy-gram'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Verify and publish the tested build and sample Android screens
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ilioner1/empathy-gram
+        run: |
+          set -euo pipefail
+          api="repos/$GH_REPO/actions/artifacts"
+          apk=Empathy-Gram-0.4.1-test.apk
+          server=empathy-gram-linux-x86_64.zip
+          gh api "$api/18423751161/zip" > android.zip
+          gh api "$api/18422872608/zip" > "$server"
+          gh api "$api/18423361460/zip" > frames.zip
+          echo '03d4c81acbfcdbdd7ac78aaf24fb007f0ef8ccccf0b5d2f2134b1b6524aa937e  frames.zip' | sha256sum -c -
+          echo '364161958193f41b875ed76e8b1aa50ca30c965abe80975ce9ef946c10eaa3f9  android.zip' | sha256sum -c -
+          echo 'c03d87e7aa9923718eddfeb15c3603c44b8dca45854cd5e7677a93f7db1b8b67  empathy-gram-linux-x86_64.zip' | sha256sum -c -
+          unzip -p android.zip app-debug.apk > "$apk"
+          unzip -p "$server" target/release/empathy-gram > empathy-gram
+          echo 'e5d00bdb2481a45c1d436ed5a3048c357412cb1b37e4dee577994d76976b7640  Empathy-Gram-0.4.1-test.apk' | sha256sum -c -
+          echo '09afbffbf91eceba3148f6a1fba78a26ad816c37e27e3c7eecf533589db4d93b  empathy-gram' | sha256sum -c -
+          for page in dialogs story settings group compose chat night admin login; do
+            unzip -p frames.zip "frames/$page.png" > "$page.png"
+          done
+          cat > notes.md <<'NOTES'
+          **نصب آزمایشی برای Android 10 به بالا و سرور Ubuntu 24.04 روی x86_64**
+
+          محدودیت اسکرین‌شات و ضبط صفحه در کل برنامه، تماس و نمایش رسانه برداشته شد. موقع نمایش رمز یا کد اتصال از اشتراک‌گذاری صفحه خودداری کنید. در آزمون اندروید ۱۴، تصویر غیرخالی از صفحهٔ ورود گرفته شد.
+
+          APK جداگانه نصب می‌شود. در صورت استفاده از نسخهٔ ۰٫۴٫۰، آن را پاک نکنید و نسخهٔ جدید را از دستگاه‌های متصل به حساب قبلی اضافه کنید. سرور ۰٫۴٫۰ به نصب مجدد نیاز ندارد. نصب تازه به پایگاه دادهٔ جدید نیاز دارد.
+
+          - **تماس صوتی و تصویری دونفره** را از نماد تلفن در گفتگوی تأییدشده شروع کنید. هنگام تماس برنامه را باز نگه دارید. برای شبکه‌هایی که ارتباط مستقیم ندارند، TURN را طبق راهنما تنظیم کنید. در اتصال مستقیم ممکن است IP شما برای مخاطب قابل مشاهده باشد.
+          - **اعلان پس‌زمینه** در تنظیمات فعال می‌شود. بدون نمایش متن پیام و نام مخاطب، با سرویس قابل توقف اندروید کار می‌کند. رسیدن فوری اعلان تضمین نمی‌شود.
+          - **مدیریت گروه تا ۷۰ نفر** از عنوان گفتگو در دسترس است. تعیین و برکناری مدیر، تغییر نام، افزودن و حذف عضو و بستن و بازکردن اجازهٔ ارسال روی سرور کنترل می‌شوند. سرور نام گروه، اعضا و نقش‌ها را می‌بیند.
+          - **تا چهار گوشی** شامل گوشی اصلی از طریق تنظیمات ← دستگاه‌های متصل، با کد یک‌بارمصرف پنج‌دقیقه‌ای. پیام‌های جدید بین دستگاه‌ها توزیع می‌شوند. تاریخچهٔ قبلی خودکار منتقل نمی‌شود. قطع دسترسی، کلیدهای کپی‌شده را از گوشی حذف نمی‌کند.
+
+          **محدودهٔ تست** — اتصال کلاینت به سرور آزمایشی Rust و قواعد دسترسی بررسی شدند. آزمون جداگانهٔ WebRTC با دو طرف تماس روی یک شبیه‌ساز، دریافت بستهٔ صوتی و رمزگشایی فریم‌های مصنوعی را بررسی کرد. تماس بین دو گوشی و تحویل اعلان روی شبکهٔ واقعی آزمایش نشده‌اند. نسخه با کلید موقت امضا شده و امنیت آن ممیزی مستقل نشده است. برای ارتباطات حساس استفاده نکنید.
+
+          [راهنمای نصب](https://github.com/ilioner1/empathy-gram/blob/fa6dd588b3443977b380e48ed54e1c022f6d4970/README.md) · [نتیجهٔ تست‌ها](https://github.com/ilioner1/empathy-gram/actions/runs/53193441030)
+
+          ### پیش‌نمایش اندروید با داده‌های ساختگی
+
+          <img width="180" alt="dialogs" src="https://github.com/ilioner1/empathy-gram/releases/download/v0.4.1-test/dialogs.png"> <img width="180" alt="story" src="https://github.com/ilioner1/empathy-gram/releases/download/v0.4.1-test/story.png"> <img width="180" alt="settings" src="https://github.com/ilioner1/empathy-gram/releases/download/v0.4.1-test/settings.png"> <img width="180" alt="group" src="https://github.com/ilioner1/empathy-gram/releases/download/v0.4.1-test/group.png"> <img width="180" alt="compose" src="https://github.com/ilioner1/empathy-gram/releases/download/v0.4.1-test/compose.png"> <img width="180" alt="chat" src="https://github.com/ilioner1/empathy-gram/releases/download/v0.4.1-test/chat.png"> <img width="180" alt="night" src="https://github.com/ilioner1/empathy-gram/releases/download/v0.4.1-test/night.png"> <img width="180" alt="admin" src="https://github.com/ilioner1/empathy-gram/releases/download/v0.4.1-test/admin.png"> <img width="180" alt="login" src="https://github.com/ilioner1/empathy-gram/releases/download/v0.4.1-test/login.png">
+
+          ### SHA-256
+          NOTES
+          echo '```text' >> notes.md
+          sha256sum "$apk" "$server" >> notes.md
+          echo '```' >> notes.md
+          gh release create v0.4.1-test --target fa6dd588b3443977b380e48ed54e1c022f6d4970 --prerelease --title 'Empathy Gram 0.4.1 — نسخهٔ آزمایشی اندروید' --notes-file notes.md "$apk" "$server" dialogs.png story.png settings.png group.png compose.png chat.png night.png admin.png login.png
+          gh release view v0.4.1-test --json url,isDraft,isPrerelease,assets --jq '{url,isDraft,isPrerelease,downloads:[.assets[]|{name,url,size,digest}]}'
