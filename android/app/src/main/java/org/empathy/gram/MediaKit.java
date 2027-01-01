@@ -123,7 +123,6 @@ abstract class MediaKit extends Design {
     }
     void showPicture(Drawable image,String name){
         dismiss();Dialog dlg=dialog=new Dialog(this,android.R.style.Theme_Material_NoActionBar_Fullscreen);
-        dlg.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         FrameLayout screen=new FrameLayout(this);screen.setBackgroundColor(Color.BLACK);
         ImageView view=new ImageView(this);view.setImageDrawable(image);view.setScaleType(ImageView.ScaleType.FIT_CENTER);
         screen.addView(view,-1,-1);
@@ -147,7 +146,7 @@ abstract class MediaKit extends Design {
             });
             FrameLayout frame=new FrameLayout(this);
             if(video){
-                SurfaceView surface=new SurfaceView(this);surface.setSecure(true);
+                SurfaceView surface=new SurfaceView(this);
                 surface.getHolder().addCallback(new SurfaceHolder.Callback(){
                     public void surfaceCreated(SurfaceHolder h){if(mp==player)mp.setDisplay(h);}
                     public void surfaceChanged(SurfaceHolder h,int f,int w,int t){}

@@ -187,7 +187,7 @@ abstract class Design extends Activity {
     void focus(EditText e){e.requestFocus();e.postDelayed(()->getSystemService(InputMethodManager.class).showSoftInput(e,InputMethodManager.SHOW_IMPLICIT),100);}
     void dismiss(){if(dialog!=null){dialog.dismiss();dialog=null;}}
     void prompt(AlertDialog.Builder b){
-        dismiss();dialog=b.create();dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        dismiss();dialog=b.create();
         dialog.show();
     }
     LinearLayout sheet(String caption){
@@ -196,7 +196,7 @@ abstract class Design extends Activity {
         LinearLayout list=box(false);list.setBackground(shape(paper,22));pad(list,10,10);
         TextView t=bold(caption,ink,18);pad(t,14,10);list.addView(t,-1,-2);
         ScrollView scroll=new ScrollView(this);scroll.addView(list,-1,-2);dlg.setContentView(scroll);
-        Window w=dlg.getWindow();w.addFlags(WindowManager.LayoutParams.FLAG_SECURE);w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        Window w=dlg.getWindow();w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
         w.setGravity(Gravity.BOTTOM);w.setDimAmount(.4f);dlg.setCanceledOnTouchOutside(true);dlg.show();
         w.setLayout(-1,-2);list.setTranslationY(d(120));list.animate().translationY(0).setDuration(250).setInterpolator(CubicBezierInterpolator.EASE_OUT_QUINT);
         return list;

@@ -59,6 +59,25 @@ public class MediaCheck extends Instrumentation {
     @Override public void onStart(){
         try{
             screen=(Main)startActivitySync(new Intent(getTargetContext(),Main.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            waitForIdleSync();
+            runOnMainSync(()->{
+                if((screen.getWindow().getAttributes().flags & android.view.WindowManager.LayoutParams.FLAG_SECURE)!=0)
+                    throw new AssertionError("Main window is still secure");
+            });
+            boolean visible=false;
+            for(int attempt=0;attempt<6&&!visible;attempt++){
+                Thread.sleep(500);
+                android.graphics.Bitmap raw=getUiAutomation().takeScreenshot();
+                if(raw==null)continue;
+                android.graphics.Bitmap pixels=raw.copy(android.graphics.Bitmap.Config.ARGB_8888,false);
+                raw.recycle();
+                int w=pixels.getWidth(),h=pixels.getHeight();
+                java.util.Set<Integer> colors=new java.util.HashSet<>();
+                for(int y=h/5;y<4*h/5;y+=5)for(int x=w/8;x<7*w/8;x+=5)colors.add(pixels.getPixel(x,y));
+                visible=colors.size()>10;
+                pixels.recycle();
+            }
+            if(!visible)throw new AssertionError("Login screenshot was blank");
             End left=new End("left"),right=new End("right");left.other=right;right.other=left;
             runOnMainSync(()->{
                 screen.me="local";screen.open=true;screen.trusted.add("right");left.begin("right",true);
@@ -68,7 +87,7 @@ public class MediaCheck extends Instrumentation {
             }
             runOnMainSync(()->{left.finish(false,"");right.finish(false,"");screen.finish();});
             boolean ok=ice.get()&&audio.get()&&video.get();
-            Bundle result=new Bundle();result.putString("media","ice="+ice.get()+" audio="+audio.get()+" video="+video.get());
+            Bundle result=new Bundle();result.putString("screenshot","visible");result.putString("media","ice="+ice.get()+" audio="+audio.get()+" video="+video.get());
             finish(ok?Activity.RESULT_OK:Activity.RESULT_CANCELED,result);
         }catch(Throwable e){Bundle b=new Bundle();b.putString("failure",e.toString());finish(0,b);}
     }

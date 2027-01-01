@@ -155,7 +155,6 @@ public class Main extends MediaKit {
     final Runnable tick=()->{if(open)refresh();};
     @Override public void onCreate(Bundle state){
         super.onCreate(state);
-        getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         client=new Client(this);client.incoming=(p,msg)->{int g=generation;ui.post(()->{if(generation==g)calls.signal(p,msg);});};colors(autoDark());
         login("");
     }
@@ -550,7 +549,7 @@ public class Main extends MediaKit {
     void menu(){
         dismiss();hideKeys();
         Dialog drawer=dialog=new Dialog(this,android.R.style.Theme_Material_Light_Dialog_NoActionBar);
-        Window win=drawer.getWindow();win.addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        Window win=drawer.getWindow();
         win.setBackgroundDrawable(new ColorDrawable(paper));win.setGravity(Gravity.RIGHT);win.setDimAmount(.5f);
         ScrollView viewport=new ScrollView(this);LinearLayout list=box(false);viewport.addView(list,-1,-2);
         LinearLayout profile=box(false);profile.setBackground(gradient(bar,night?0xff243f59:0xff528fbc,0));pad(profile,18,24);
@@ -672,7 +671,6 @@ public class Main extends MediaKit {
         if(remaining<=0){notice("زمان استوری تمام شده",false);refresh();return;}
         boolean own=me.equals(who),file="file".equals(story.optString("kind")),video=story.optString("mime").startsWith("video/");
         Dialog dlg=dialog=new Dialog(this,android.R.style.Theme_Material_NoActionBar);
-        dlg.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         LinearLayout screen=box(false);int[] colors=gradients[Math.floorMod(story.optInt("style"),gradients.length)];
         screen.setBackground(gradient(colors[0],colors[1],0));pad(screen,10,14);
         LinearLayout progress=box(true);
@@ -738,7 +736,7 @@ public class Main extends MediaKit {
         dismiss();hideKeys();
         int cap=Client.capacity(channel);
         Dialog picker=dialog=new Dialog(this,android.R.style.Theme_Material_Light_NoActionBar);
-        Window window=picker.getWindow();window.addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        Window window=picker.getWindow();
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         LinearLayout list=box(false);list.setBackgroundColor(paper);
         list.setOnApplyWindowInsetsListener((v,w)->{v.setPadding(w.getSystemWindowInsetLeft(),w.getSystemWindowInsetTop(),w.getSystemWindowInsetRight(),w.getSystemWindowInsetBottom());return w;});

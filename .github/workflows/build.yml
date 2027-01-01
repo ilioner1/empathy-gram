@@ -56,6 +56,7 @@ jobs:
           setup_pid=$!
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018"
           rustup default stable
+          if grep -Enr 'FLAG_SECURE|setSecure\(true\)' android/app/src/main/java; then exit 1; fi
           bash build-android.sh
           wait "$setup_pid" || { tail -c 1024 /tmp/eg-sdk.log; exit 1; }
           apk=android/app/build/outputs/apk/debug/app-debug.apk
@@ -85,7 +86,7 @@ jobs:
           name: empathy-gram-test-apk
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
-      - name: Run native WebRTC audio and video on Android
+      - name: Capture the login screen and run native WebRTC audio and video on Android
         timeout-minutes: 10
         run: |
           set -euo pipefail
@@ -116,8 +117,8 @@ jobs:
           adb install -g android/app/build/outputs/apk/debug/app-debug.apk
           adb install -g android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
           adb logcat -c
-          timeout 110 adb shell am instrument -w org.empathy.gram.preview4.test/org.empathy.gram.MediaCheck | tee /tmp/media-check || true
-          if ! grep -q 'ice=true audio=true video=true' /tmp/media-check; then
+          timeout 110 adb shell am instrument -w org.empathy.gram.preview401.test/org.empathy.gram.MediaCheck | tee /tmp/media-check || true
+          if ! grep -q 'screenshot=visible' /tmp/media-check || ! grep -q 'ice=true audio=true video=true' /tmp/media-check; then
             adb logcat -d -t 8000 | grep -Ei 'AndroidRuntime|webrtc|empathy.gram|crash|MediaCheck|FATAL' | tail -280
             exit 1
           fi

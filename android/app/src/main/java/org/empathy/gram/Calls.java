@@ -88,7 +88,7 @@ class Calls {
     void show(boolean ringing){
         a.dismiss();if(panel!=null)panel.dismiss();
         Dialog d=panel=new Dialog(a,android.R.style.Theme_Material_NoActionBar);
-        d.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE|WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        d.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         LinearLayout root=a.box(false);root.setBackground(a.gradient(0xff13314c,0xff27635e,0));a.pad(root,12,30);
         root.setGravity(Gravity.CENTER_HORIZONTAL);
         root.addView(a.avatar(peer,a.name(peer),72),a.d(72),a.d(72));
@@ -96,8 +96,8 @@ class Calls {
         status=a.center(ringing?(video?"تماس تصویری ورودی":"تماس صوتی ورودی"):"در حال برقراری تماس…",0xffc7e9ef,16);
         a.add(root,status,0);FrameLayout stage=new FrameLayout(a);a.tall(root,stage);
         if(!ringing&&video){
-            remote=new SurfaceViewRenderer(a);remote.setSecure(true);remote.init(egl.getEglBaseContext(),null);stage.addView(remote,-1,-1);
-            local=new SurfaceViewRenderer(a);local.setSecure(true);local.setZOrderMediaOverlay(true);
+            remote=new SurfaceViewRenderer(a);remote.init(egl.getEglBaseContext(),null);stage.addView(remote,-1,-1);
+            local=new SurfaceViewRenderer(a);local.setZOrderMediaOverlay(true);
             local.init(egl.getEglBaseContext(),null);local.setMirror(front);
             a.place(stage,local,a.d(106),a.d(144),Gravity.END|Gravity.BOTTOM,8);
         }
