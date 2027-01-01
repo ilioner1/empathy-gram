@@ -86,6 +86,25 @@ impl App{
         match op{
             "devices"|"revoke"|"link"|"cancelLink"|"watch"|"unwatch"=>devices::manage(db,&v,&me,&dev,primary,t),
             "group"=>groups::change(db,&v,&me,t),
+            "handle"=>{
+                let Some(raw)=v["handle"].as_str() else{return Ok(err("invalid_handle"))};
+                let raw=raw.trim();
+                if raw.is_empty(){
+                    db.execute("DELETE FROM handles WHERE account=?1",[&me])?;
+                    return Ok(json!({"handle":""}))
+                }
+                let h=raw.strip_prefix('@').unwrap_or(raw).to_ascii_lowercase();
+                if !(4..=32).contains(&h.len()) || !h.as_bytes()[0].is_ascii_alphabetic()
+                    || !h.bytes().all(|c|c.is_ascii_alphanumeric() || c==b'_')
+                    || matches!(h.as_str(),"admin"|"master"|"support"|"system"|"empathygram"|"telegram"){
+                    return Ok(err("invalid_handle"))
+                }
+                let n=db.execute("INSERT OR IGNORE INTO handles(account,handle) VALUES(?1,?2)
+                    ON CONFLICT(account) DO UPDATE SET handle=excluded.handle
+                    WHERE NOT EXISTS (SELECT 1 FROM handles WHERE handle=?2 AND account<>?1)",params![me,h])?;
+                if n==0{return Ok(err("taken"))}
+                Ok(json!({"handle":h}))
+            }
             "profile"=>{
                 let name=field(&v,"nick").trim();
                 if name.is_empty() || name.chars().count()>36 || name.chars().any(char::is_control) {return Ok(err("invalid"))}
@@ -101,19 +120,20 @@ impl App{
             }
             "sync"=>{
                 let mut users=vec![];let mut inbox=vec![];
-                let mut q=db.prepare("SELECT name,nickname,coalesce(pub,''),until_ts FROM users WHERE name<>?1 ORDER BY nickname")?;
+                let mut q=db.prepare("SELECT name,nickname,coalesce(pub,''),until_ts,coalesce(h.handle,'') FROM users LEFT JOIN handles h ON h.account=users.name WHERE name<>?1 ORDER BY nickname")?;
                 let mut rows=q.query([&me])?;
                 while let Some(r)=rows.next()?{
                     let end:i64=r.get(3)?;
                     users.push(json!({"user":r.get::<_,String>(0)?,"nick":r.get::<_,String>(1)?,"pub":r.get::<_,String>(2)?,
-                        "ban":if end==PERM{"permanent"}else if end>t{"temporary"}else{""}}));
+                        "handle":r.get::<_,String>(4)?,"ban":if end==PERM{"permanent"}else if end>t{"temporary"}else{""}}));
                 }
                 let mut q=db.prepare("SELECT m.id,m.sender,m.kind,m.dest FROM mail m JOIN delivery d ON m.id=d.envelope WHERE d.device=?1 AND m.expires>?2 ORDER BY (kind='rtc') DESC,m.created,m.rowid LIMIT 1000")?;
                 let mut rows=q.query(params![dev,t])?;
                 while let Some(r)=rows.next()?{
                     inbox.push(json!({"id":r.get::<_,String>(0)?,"sender":r.get::<_,String>(1)?,"kind":r.get::<_,String>(2)?,"dest":r.get::<_,String>(3)?}));
                 }
-                Ok(json!({"users":users,"mail":inbox,"rooms":groups::list(db,&me)?,"nick":nick}))
+                let handle=db.query_row("SELECT handle FROM handles WHERE account=?1",[&me],|r|r.get::<_,String>(0)).optional()?.unwrap_or_default();
+                Ok(json!({"handle":handle,"users":users,"mail":inbox,"rooms":groups::list(db,&me)?,"nick":nick}))
             }
             "send"=>{
                 let kind=field(&v,"kind");

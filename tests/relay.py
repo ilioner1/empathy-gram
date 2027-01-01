@@ -55,6 +55,17 @@ with tempfile.TemporaryDirectory(dir="/dev/shm") as home:
         a = bind(admin)
         user = call("create",a,nick="Test")
         b = bind(user)
+        assert call("handle",a,handle="@Alice_23")=={"handle":"alice_23"}
+        assert call("handle",b,handle="alice_23")=={"error":"taken"}
+        for bad in ["@", "124z", "a" * 33, "a b!", "ADMIN", "xx"]:
+            assert call("handle",b,handle=bad)=={"error":"invalid_handle"}
+        assert call("handle",b,handle="Bobby")=={"handle":"bobby"}
+        assert call("handle",b,handle="ALICE_23")=={"error":"taken"}
+        assert call("sync",b)["handle"]=="bobby"
+        assert call("sync",b)["users"][0]["handle"]=="alice_23"
+        assert call("handle",a,handle="new_name")=={"handle":"new_name"}
+        assert call("handle",b,handle="")=={"handle":""}
+        assert call("handle",b,handle="Alice_23")=={"handle":"alice_23"}
         assert call("create",b,nick="forbidden") == {"error":"denied"}
         for kind in ["text","file","ask","history","missing"]:
             mid = secrets.token_hex(16)

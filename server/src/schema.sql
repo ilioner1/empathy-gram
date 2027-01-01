@@ -10,6 +10,11 @@ CREATE TABLE IF NOT EXISTS users(
  pub TEXT, share TEXT NOT NULL, token TEXT UNIQUE, expires INTEGER NOT NULL DEFAULT 0
 );
 CREATE UNIQUE INDEX IF NOT EXISTS one_master ON users(master) WHERE master=1;
+-- Additive migration for existing 0.4 installations. Never change routing IDs.
+CREATE TABLE IF NOT EXISTS handles(
+ account TEXT PRIMARY KEY REFERENCES users(name) ON DELETE CASCADE,
+ handle TEXT NOT NULL UNIQUE COLLATE NOCASE
+);
 CREATE TABLE IF NOT EXISTS mail(
  id TEXT PRIMARY KEY, sender TEXT NOT NULL REFERENCES users(name),
  dest TEXT NOT NULL REFERENCES users(name), kind TEXT NOT NULL,
