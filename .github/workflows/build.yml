@@ -15,7 +15,18 @@ jobs:
           persist-credentials: false
       - run: rustup default stable
       - run: cargo test --workspace
+      - name: Test Rust through the actual Java JNI bridge
+        run: |
+          cargo build -p eg-core
+          javac -encoding UTF-8 -d /tmp/eg-tests android/app/src/main/java/org/empathy/gram/Box.java tests/BridgeTest.java
+          java -Djava.library.path=target/debug -cp /tmp/eg-tests org.empathy.gram.BridgeTest
       - run: cargo build --release -p empathy-gram --locked
+      - name: Test the HTTP relay with two temporary accounts
+        run: |
+          bash -n deploy/install.sh
+          bash -n deploy/smoke.sh
+          python3 tests/relay.py
+          sha256sum target/release/empathy-gram
       - uses: actions/upload-artifact@v4
         with:
           name: empathy-gram-linux-x86_64
@@ -46,6 +57,9 @@ jobs:
           bash build-android.sh
           apk=android/app/build/outputs/apk/debug/app-debug.apk
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$apk"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" > /tmp/metadata
+          grep -E '^(package:|sdkVersion:|targetSdkVersion:|launchable-activity:)' /tmp/metadata
+          if grep -q application-debuggable /tmp/metadata; then exit 1; fi
           unzip -l "$apk" | grep 'lib/arm64-v8a/libegcore.so'
           unzip -l "$apk" | grep 'lib/x86_64/libegcore.so'
           sha256sum "$apk"

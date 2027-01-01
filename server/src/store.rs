@@ -53,11 +53,16 @@ impl Store{
         Ok(())
     }
     fn space(&self,incoming:u64)->Result<bool>{
-        loop {
+        self.evict_until(||{
             let total=fs2::total_space(&self.media)?;
             let used=total.saturating_sub(fs2::free_space(&self.media)?);
             let avail=fs2::available_space(&self.media)?;
-            if fits(used,avail,incoming){return Ok(true)}
+            Ok(fits(used,avail,incoming))
+        })
+    }
+    fn evict_until(&self,mut enough:impl FnMut()->Result<bool>)->Result<bool>{
+        loop {
+            if enough()?{return Ok(true)}
             let id=self.db.query_row("SELECT id FROM mail WHERE kind='file' ORDER BY created,rowid LIMIT 1",[],|r|r.get::<_,String>(0)).optional()?;
             match id {Some(id)=>self.erase(&id)?,None=>return Ok(false)}
         }
@@ -110,6 +115,29 @@ mod tests{
         assert!(!fits(LIMIT-100,RESERVE+100,100));
         assert!(fits(LIMIT-101,RESERVE+100,100));
         assert!(!fits(0,RESERVE-1,0));
+    }
+    #[test] fn pressure_removes_only_the_oldest_media_first(){
+        let dir=tempfile::tempdir().unwrap();
+        let s=Store::open(dir.path()).unwrap();
+        for who in ["a","b"]{s.db.execute("INSERT INTO users(name,pass,nickname,share) VALUES(?1,'','','')",[who]).unwrap();}
+        let old="a".repeat(32);
+        let recent="b".repeat(32);
+        let text="c".repeat(32);
+        for (id,ts) in [(&old,3),(&recent,5)]{
+            s.db.execute("INSERT INTO mail VALUES(?1,'a','b','file',?2,7200,NULL,3)",params![id,ts]).unwrap();
+            fs::write(s.media.join(id),b"abc").unwrap();
+        }
+        s.db.execute("INSERT INTO mail VALUES(?1,'a','b','text',1,86400,x'AB',1)",[&text]).unwrap();
+        let mut checks=0;
+        assert!(s.evict_until(||{checks+=1;Ok(checks>1)}).unwrap());
+        assert!(!s.media.join(&old).exists());
+        assert!(s.media.join(&recent).exists());
+        assert!(!s.evict_until(||Ok(false)).unwrap());
+        assert!(!s.media.join(&recent).exists());
+        assert!(s.fetch(&text,"b",86399).unwrap().is_some());
+        assert!(s.fetch(&text,"b",86400).unwrap().is_none());
+        s.collect(86400).unwrap();
+        assert_eq!(s.db.query_row("SELECT count(*) FROM mail",[],|r|r.get::<_,i64>(0)).unwrap(),0);
     }
     #[test] fn isolation(){
         let dir=tempfile::tempdir().unwrap();

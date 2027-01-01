@@ -233,7 +233,9 @@ final class Client {
             }catch(Failure f){if(!Arrays.asList("invalid","gone","unavailable").contains(f.reason))throw f;}
             catch(GeneralSecurityException|JSONException|IllegalArgumentException e){status="پیام نامعتبر دریافت شد";}
         }
-        int expired=db.compileStatement("UPDATE requests SET id='',mark=0 WHERE id<>'' AND deadline<"+System.currentTimeMillis()).executeUpdateDelete();
-        return expired>0?"این گفت‌وگو در دسترس نیست":status;
+        try(android.database.sqlite.SQLiteStatement expire=db.compileStatement("UPDATE requests SET id='',mark=0 WHERE id<>'' AND deadline<?")){
+            expire.bindLong(1,System.currentTimeMillis());
+            return expire.executeUpdateDelete()>0?"این گفت‌وگو در دسترس نیست":status;
+        }
     }
 }

@@ -2,6 +2,9 @@ plugins { id 'com.android.application' version '8.9.2' }
 android {
     namespace 'org.empathy.gram'
     compileSdk 35
+    buildTypes {
+        debug { debuggable false }
+    }
     defaultConfig {
         applicationId 'org.empathy.gram'
         minSdk 29
