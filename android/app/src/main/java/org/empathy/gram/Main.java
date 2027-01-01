@@ -26,7 +26,6 @@ import static org.empathy.gram.Client.obj;
 
 public class Main extends MediaKit {
     final Calls calls=new Calls(this);
-    String pairCode;
     void startAlerts(){
         if(!open||!client.prefs.getBoolean("alerts",false))return;
         if(Build.VERSION.SDK_INT>=33&&checkSelfPermission("android.permission.POST_NOTIFICATIONS")!=0)return;
@@ -56,19 +55,14 @@ public class Main extends MediaKit {
             JSONObject account=client.call("devices");JSONArray devices=account.getJSONArray("list");
             return ()->{
                 LinearLayout list=sheet(Lang.t(5)+devices.length()+Lang.t(6));
-                boolean primary=account.optBoolean("primary");
-                if(primary){
-                    if(devices.length()<4)option(list,"lock",Lang.t(7),this::confirmLink);
-                    option(list,"close",Lang.t(8),()->task(()->{client.call("cancelLink");return ()->notice(Lang.t(9),false);}));
-                }
+                add(list,text(Lang.t(7),soft,14),6);
                 for(int i=0;i<devices.length();i++){
                     JSONObject d=devices.optJSONObject(i);
                     String label=d.optString("label")+"  •  "+d.optString("id").substring(0,8);
-                    if(d.optBoolean("primary"))label+=Lang.t(10);
                     if(d.optBoolean("current"))label+=Lang.t(11);
                     String date=new SimpleDateFormat("yyyy-MM-dd HH:mm",Locale.US).format(new Date(d.optLong("time")*1000));
                     add(list,text(label+"\n"+date,ink,15),14);
-                    if(primary&&!d.optBoolean("primary"))option(list,"trash",Lang.t(12),()->prompt(
+                    if(!d.optBoolean("current"))option(list,"trash",Lang.t(12),()->prompt(
                         new AlertDialog.Builder(this).setTitle(Lang.t(13))
                             .setMessage(Lang.t(14))
                             .setNegativeButton(Lang.t(3),null).setPositiveButton(Lang.t(15),(a,b)->task(()->{
@@ -77,23 +71,6 @@ public class Main extends MediaKit {
                 }
             };
         });
-    }
-    void confirmLink(){
-        prompt(new AlertDialog.Builder(this).setTitle(Lang.t(16))
-            .setMessage(Lang.t(17))
-            .setNegativeButton(Lang.t(3),null).setPositiveButton(Lang.t(18),(a,b)->{
-                Intent i=getSystemService(KeyguardManager.class).createConfirmDeviceCredentialIntent("Empathy Gram",Lang.t(7));
-                if(i==null)return;confirming=true;startActivityForResult(i,53);
-            }));
-    }
-    void generateLink(){
-        task(()->{String code=client.linkCode();return ()->{
-            LinearLayout list=sheet(Lang.t(19));
-            TextView secret=center(code,ink,18);secret.setTypeface(Typeface.MONOSPACE);secret.setTextDirection(View.TEXT_DIRECTION_LTR);
-            secret.setTextIsSelectable(true);add(list,secret,8);
-            add(list,center(Lang.t(20),soft,14),4);
-            Dialog current=dialog;ui.postDelayed(()->{if(current.isShowing())current.dismiss();},300000);
-        };});
     }
     void roomChange(JSONObject group,String action,String who,String value){
         String rid=group.optString("id");long rev=group.optLong("revision");
@@ -142,8 +119,8 @@ public class Main extends MediaKit {
     final android.util.LruCache<String,Drawable> pictures=new android.util.LruCache<>(12);
     Client client;
     volatile int generation;
-    boolean open,master,confirming,active,polling,posting;
-    String host,loginUser,password,me,myName,scope,peer="",last="",filter="",search="",exportId,attachPeer;
+    boolean open,master,active,polling,posting;
+    String me,myName,scope,peer="",last="",filter="",search="",exportId,attachPeer;
     String quote="",edited="",replyId="",fileQuote="",fileReply="",fileAccount="";
     Uri uri;int fileAction,tab=0,limit=60;
     LinearLayout rows,replyBar,palette;
@@ -160,10 +137,10 @@ public class Main extends MediaKit {
     long leftAt=-1;
     boolean resumeOnLaunch;
     final ArrayDeque<Runnable> waiting=new ArrayDeque<>();
-    final Runnable timeout=()->{if(!active&&!confirming)expireBackground();};
+    final Runnable timeout=()->{if(!active)expireBackground();};
     void expireBackground(){
         if(open||posting){lock("");resumeOnLaunch=client.prefs.contains("session");}
-        else for(String tag:new String[]{"password","linkCode"}){
+        else {String tag="password";
             EditText field=root==null?null:root.findViewWithTag(tag);
             if(field!=null)field.setText("");
         }
@@ -185,7 +162,7 @@ public class Main extends MediaKit {
     }
     @Override public void onResume(){
         super.onResume();active=true;ui.removeCallbacks(timeout);
-        if(leftAt>=0&&SystemClock.elapsedRealtime()-leftAt>=BACKGROUND_LIMIT&&!confirming)expireBackground();
+        if(leftAt>=0&&SystemClock.elapsedRealtime()-leftAt>=BACKGROUND_LIMIT)expireBackground();
         leftAt=-1;
         Alerts.visible=open;if(open)Alerts.clear(this);
         while(!waiting.isEmpty())waiting.removeFirst().run();
@@ -193,17 +170,17 @@ public class Main extends MediaKit {
     }
     @Override protected void onPostResume(){
         super.onPostResume();
-        if(resumeOnLaunch&&!open&&!confirming&&!posting){
+        if(resumeOnLaunch&&!open&&!posting){
             resumeOnLaunch=false;
             if(client.prefs.contains("session"))resumeSession();
         }
     }
     @Override public void onStop(){
         active=false;Alerts.visible=false;ui.removeCallbacks(tick);
-        if(!confirming){
+        {
             saveDraft();calls.finish(true,"");endVoice(false);endPlayer();
             leftAt=SystemClock.elapsedRealtime();
-            if(open&&getSystemService(KeyguardManager.class).isDeviceLocked())expireBackground();
+            if(open&&!getSystemService(android.os.PowerManager.class).isInteractive())expireBackground();
             else ui.postDelayed(timeout,BACKGROUND_LIMIT);
         }
         super.onStop();
@@ -223,7 +200,7 @@ public class Main extends MediaKit {
         moveTaskToBack(true);
     }
     void lock(String why){
-        waiting.clear();dock=null;directory=null;adapter=null;nav=0;myHandle="";resumeOnLaunch=false;calls.finish(false,"");Alerts.visible=false;pairCode=null;generation++;open=false;posting=false;polling=false;password=null;client.stopped=true;
+        waiting.clear();dock=null;directory=null;adapter=null;nav=0;myHandle="";resumeOnLaunch=false;calls.finish(false,"");Alerts.visible=false;generation++;open=false;posting=false;polling=false;client.stopped=true;
         ui.removeCallbacksAndMessages(null);dismiss();endVoice(false);endPlayer();
         worker.execute(client::close);users.clear();trusted.clear();unread.clear();rooms.clear();latest.clear();shown.clear();pictures.evictAll();feed.clear();
         peer=last=filter=search=quote=edited=replyId="";tab=0;pending=null;
@@ -244,16 +221,8 @@ public class Main extends MediaKit {
         p.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
         if(client.prefs.contains("session"))add(body,button(Lang.t(45),this::resumeSession),8);
         add(body,h,16);add(body,u,10);add(body,p,10);
-        EditText link=input(Lang.t(46));link.setTag("linkCode");link.setVisibility(View.GONE);
-        link.setTextDirection(View.TEXT_DIRECTION_LTR);link.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
-        link.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-        TextView more=center(Lang.t(47),accent,14);
-        more.setTag("switchPair");action(more,()->{boolean show=link.getVisibility()!=View.VISIBLE;link.setVisibility(show?View.VISIBLE:View.GONE);
-            more.setText(show?Lang.t(48):Lang.t(47));link.setText("");});
-        add(body,more,6);add(body,link,4);
         TextView sign=button(Lang.t(49),()->{
             if(p.length()==0||u.length()==0||h.length()==0){notice(Lang.t(50),true);return;}
-            pairCode=link.getText().toString().trim();link.setText("");
             authenticate(h.getText().toString(),u.getText().toString(),p.getText().toString());p.setText("");
         });
         add(body,sign,18);p.setOnEditorActionListener((v,a,e)->{sign.performClick();return true;});
@@ -263,24 +232,13 @@ public class Main extends MediaKit {
             TextView error=center(why,W,15);error.setBackgroundColor(RED);root.addView(error,0,new LinearLayout.LayoutParams(-1,-2));
         }
     }
-    void resumeSession(){pairCode=null;authenticate(client.prefs.getString("host",""),client.prefs.getString("me",""),null);}
-    void authenticate(String h,String u,String pass){
-        if(confirming||posting)return;
-        Intent i=getSystemService(KeyguardManager.class).createConfirmDeviceCredentialIntent("Empathy Gram",Lang.t(53));
-        if(i==null){notice(Lang.t(54),true);return;}
-        host=h;loginUser=u;password=pass;confirming=true;startActivityForResult(i,7);
-    }
-    @Override public void onActivityResult(int code,int result,Intent data){
-        super.onActivityResult(code,result,data);active=true;
-        if(code==53){confirming=false;if(result==RESULT_OK&&open)generateLink();else lock("");return;}
-        if(code==7){
-            String codeValue=pairCode;pairCode=null;
-            confirming=false;String secret=password;password=null;
+    void resumeSession(){authenticate(client.prefs.getString("host",""),client.prefs.getString("me",""),null);}
+    void authenticate(String host,String loginUser,String secret){
+            if(posting)return;
             Uri file=uri;uri=null;
-            if(result!=RESULT_OK||host==null||loginUser==null)return;
             notice(Lang.t(55),false);posting=true;
             task(()->{
-                client.stopped=false;client.open(host,loginUser,secret,codeValue);
+                client.stopped=false;client.open(host,loginUser,secret);
                 String account=client.me,owner=client.scope,name=client.nick;boolean admin=client.master;
                 String target=file!=null&&owner.equals(fileAccount)?attachPeer:"";
                 Media media=null;
@@ -292,8 +250,10 @@ public class Main extends MediaKit {
                 return ()->{open=true;posting=false;master=admin;me=account;scope=owner;myName=name;
                     peer=target;last="";if(target.isEmpty())home();Alerts.visible=true;Alerts.clear(this);notice(Lang.t(56),false);refresh();startAlerts();
                     if(preview!=null)pending=preview;};
-            });return;
-        }
+            });
+    }
+    @Override public void onActivityResult(int code,int result,Intent data){
+        super.onActivityResult(code,result,data);active=true;
         if((code==8||code==9||code==10)&&result==RESULT_OK&&data!=null&&data.getData()!=null){
             if(open)lock("");fileAction=code;uri=data.getData();resumeSession();
         }
@@ -336,7 +296,7 @@ public class Main extends MediaKit {
             case "taken":return Lang.t(61);
             case "auth":return Lang.t(62);
             case "session":return Lang.t(63);
-            case "pair":return Lang.t(64);
+            case "upgrade":return Lang.t(64);
             case "capacity":return Lang.t(65);
             case "stale":return Lang.t(66);
             case "device":return Lang.t(67);
@@ -706,12 +666,10 @@ public class Main extends MediaKit {
     void changeLanguage(boolean signedIn){
         Lang.change(this);dock=null;
         if(signedIn){settings();if(client.prefs.getBoolean("alerts",false)){Alerts.disable(this);startAlerts();}return;}
-        String[] tags={"domain","loginUser","password","linkCode"};String[] values=new String[4];
-        for(int i=0;i<4;i++)values[i]=((EditText)root.findViewWithTag(tags[i])).getText().toString();
-        boolean link=root.findViewWithTag("linkCode").getVisibility()==View.VISIBLE;
+        String[] tags={"domain","loginUser","password"};String[] values=new String[tags.length];
+        for(int i=0;i<tags.length;i++)values[i]=((EditText)root.findViewWithTag(tags[i])).getText().toString();
         login("");
-        if(link)root.findViewWithTag("switchPair").performClick();
-        for(int i=0;i<4;i++)((EditText)root.findViewWithTag(tags[i])).setText(values[i]);
+        for(int i=0;i<tags.length;i++)((EditText)root.findViewWithTag(tags[i])).setText(values[i]);
     }
     LinearLayout panelPage(int pageId,String name){
         nav=pageId;directory=null;adapter=null;lookup=null;showingSearch=false;
@@ -773,7 +731,6 @@ public class Main extends MediaKit {
         section(list,Lang.t(149));
         preference(list,Lang.t(150),scope+"/receipts",true);
         preference(list,Lang.t(151),scope+"/storyReceipts",true);
-        option(list,"lock",Lang.t(152),()->lock(""));
         option(list,"logout",Lang.t(153),this::signOut);
     }
     void signOut(){
@@ -801,7 +758,6 @@ public class Main extends MediaKit {
         option(list,"archive",Lang.t(103),()->{tab=4;home();});
         if(master)option(list,"bot",Lang.t(88),()->go("bot"));
         option(list,"settings",Lang.t(97),this::settings);
-        option(list,"lock",Lang.t(157),()->lock(""));
         option(list,"logout",Lang.t(153),this::signOut);
         drawer.setContentView(viewport);drawer.show();
         win.setLayout(Math.min(d(330),(int)(getResources().getDisplayMetrics().widthPixels*.86)),-1);
@@ -1165,7 +1121,6 @@ public class Main extends MediaKit {
                 option(list,"user",info,()->memberTools(room,k));
             }
         }
-        option(list,"lock",Lang.t(239),()->lock(""));
     }
     void gallery(){
         String p=peer;

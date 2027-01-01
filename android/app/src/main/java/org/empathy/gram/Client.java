@@ -77,42 +77,18 @@ class Client {
         if(ks.containsAlias("eg1"))return (SecretKey)ks.getKey("eg1",null);
         KeyGenerator g=KeyGenerator.getInstance("AES","AndroidKeyStore");
         g.init(new KeyGenParameterSpec.Builder("eg1",KeyProperties.PURPOSE_ENCRYPT|KeyProperties.PURPOSE_DECRYPT)
-            .setKeySize(256).setBlockModes("GCM").setEncryptionPaddings("NoPadding").setUnlockedDeviceRequired(true)
-            .setUserAuthenticationRequired(true).setUserAuthenticationValidityDurationSeconds(300).build());
+            .setKeySize(256).setBlockModes("GCM").setEncryptionPaddings("NoPadding").build());
         return g.generateKey();
     }
     interface Incoming {void signal(String peer,JSONObject message);}
     Incoming incoming=(p,m)->{};
     JSONArray ice=new JSONArray();
-    String linkCode()throws Exception{
-        byte[] key=rand(32);
-        try{
-            String code=Base64.getUrlEncoder().withoutPadding().encodeToString(key);
-            String proof=hex(rand(32));
-            JSONObject pins=new JSONObject();
-            for(String u:users.keySet())if(trusted(u))pins.put(u,pin(u));
-            JSONObject bundle=obj("proof",proof,"identity",enc.encodeToString(identity),"pins",pins);
-            byte[] data=bundle.toString().getBytes(UTF_8);
-            try{
-                byte[] locked=wrap(true,new SecretKeySpec(key,"AES"),"link:"+scope,data);
-                call("link","ticket",fp(code),"proof",fp(proof),"bundle",enc.encodeToString(locked));
-            }finally{Arrays.fill(data,(byte)0);}
-            return code;
-        }finally{Arrays.fill(key,(byte)0);}
-    }
-    JSONObject redeem(String password,String code)throws Exception{
-        if(!code.matches("[A-Za-z0-9_-]{43}"))throw new Failure("pair");
-        byte[] key=Base64.getUrlDecoder().decode(code);
-        try{
-            String bundle=call("login","user",me,"pass",password,"ticket",fp(code)).getString("bundle");
-            byte[] data=wrap(false,new SecretKeySpec(key,"AES"),"link:"+scope,dec.decode(bundle));
-            try{return new JSONObject(new String(data,UTF_8));}finally{Arrays.fill(data,(byte)0);}
-        }finally{Arrays.fill(key,(byte)0);}
-    }
-    void open(String h,String u,String password,String code)throws Exception{
+    String deviceId="";
+    final Map<String,Map<String,String>> directory=new LinkedHashMap<>();
+    void open(String h,String u,String password)throws Exception{
         close();
         host=domain(h);me=u.trim();scope=fp(host+"|"+me);
-        device=deviceKey();JSONObject linked=null;
+        device=deviceKey();
         if(password==null){
             String saved=prefs.getString("session",null);
             if(saved==null)throw new Failure("session");
@@ -120,15 +96,13 @@ class Client {
         }else{
             String ref="proof:"+scope;
             String savedProof=prefs.getString(ref,null),proof;
-            if(code!=null&&!code.isEmpty()){
-                linked=redeem(password,code);proof=linked.getString("proof");
-            }else proof=savedProof==null?hex(rand(32)):new String(wrap(false,device,ref,dec.decode(savedProof)),UTF_8);
-            token=call("login","user",me,"pass",password,"proof",proof,"label",Build.MODEL).getString("token");
+            proof=savedProof==null?hex(rand(32)):new String(wrap(false,device,ref,dec.decode(savedProof)),UTF_8);
+            token=call("login","api",6,"user",me,"pass",password,"proof",proof,"label",Build.MODEL).getString("token");
             if(!prefs.edit().putString("session",enc.encodeToString(wrap(true,device,"token:"+scope,token.getBytes(UTF_8))))
                     .putString(ref,enc.encodeToString(wrap(true,device,ref,proof.getBytes(UTF_8))))
                     .putString("host",host).putString("me",me).commit())throw new IOException();
         }
-        JSONObject r=call("unlock");
+        JSONObject r=call("unlock");deviceId=r.optString("device");if(deviceId.isEmpty())throw new Failure("upgrade");
         ice=r.optJSONArray("ice");if(ice==null)ice=new JSONArray();
         nick=r.getString("nick");master=r.getBoolean("master");
         byte[] server=dec.decode(r.getString("share"));
@@ -136,17 +110,8 @@ class Client {
         String saved=prefs.getString(scope,null);
         byte[] plain;
         if(saved==null){
-            if(linked!=null){
-                byte[] pair=dec.decode(linked.getString("identity"));
-                if(pair.length!=97||!r.getString("pub").equals(pub(pair)))throw new Failure("device");
-                plain=join(pair,rand(32));Arrays.fill(pair,(byte)0);
-                JSONObject pins=linked.getJSONObject("pins");SharedPreferences.Editor editor=prefs.edit();
-                Iterator<String> keys=pins.keys();while(keys.hasNext()){String k=keys.next();editor.putString(scope+":"+k,pins.getString(k));}
-                editor.apply();
-            }else{
-                if(!r.getString("pub").isEmpty())throw new Failure("device");
-                plain=join(identity(),rand(32));
-            }
+            if(!r.getString("pub").isEmpty())throw new Failure("device");
+            plain=join(identity(),rand(32));
             byte[] locked=wrap(true,device,scope,wrap(true,inner,scope,plain));
             if(!prefs.edit().putString(scope,enc.encodeToString(locked)).commit())throw new IOException();
         }else plain=wrap(false,inner,scope,wrap(false,device,scope,dec.decode(saved)));
@@ -179,32 +144,42 @@ class Client {
     void close(){
         if(identity!=null)Arrays.fill(identity,(byte)0);
         if(storage!=null)Arrays.fill(storage,(byte)0);
-        storage=identity=null;handle="";ice=new JSONArray();device=null;token=null;master=false;
+        directory.clear();deviceId="";storage=identity=null;handle="";ice=new JSONArray();device=null;token=null;master=false;
         if(db!=null)db.close();db=null;rooms.clear();skipped.clear();users.clear();unseen.clear();
     }
-    String pin(String peer){return prefs.getString(scope+":"+peer,"");}
-    // Persist the first directory key only. Never accept rotations silently.
-    void rememberFirstKeys()throws Exception{
+    // Each password-authorized installation has its own encryption identity.
+    // Pin an installation's first key and reject substitutions for that installation.
+    void remember(String account,JSONArray keys)throws Exception{
+        if(keys==null||keys.length()>4)throw new Failure("upgrade");
+        Map<String,String> accepted=new LinkedHashMap<>();
         SharedPreferences.Editor changes=prefs.edit();boolean dirty=false;
-        for(Map.Entry<String,JSONObject> entry:users.entrySet()){
-            String peer=entry.getKey(),pk=entry.getValue().optString("pub");
-            if(peer.isEmpty()||me.equals(peer)||pk.length()!=88||!pin(peer).isEmpty())continue;
-            try{
-                byte[] point=dec.decode(pk);
-                if(point.length!=65||point[0]!=4)continue;
-                AlgorithmParameters ec=AlgorithmParameters.getInstance("EC");
-                ec.init(new java.security.spec.ECGenParameterSpec("secp256r1"));
-                java.security.spec.ECPoint xy=new java.security.spec.ECPoint(
-                    new java.math.BigInteger(1,Arrays.copyOfRange(point,1,33)),new java.math.BigInteger(1,Arrays.copyOfRange(point,33,65)));
-                KeyFactory.getInstance("EC").generatePublic(new java.security.spec.ECPublicKeySpec(xy,ec.getParameterSpec(java.security.spec.ECParameterSpec.class)));
-            }catch(IllegalArgumentException|GeneralSecurityException invalid){continue;}
-            changes.putString(scope+":"+peer,pk);dirty=true;
+        for(int i=0;i<keys.length();i++){
+            JSONObject row=keys.getJSONObject(i);
+            String dev=row.getString("id"),pk=row.getString("pub");
+            if(!dev.matches("[a-f0-9]{64}")||pk.length()!=88)continue;
+            String name=scope+":device:"+account+":"+dev;
+            String old=prefs.getString(name,null);
+            if(old!=null&&!old.equals(pk))continue;
+            if(old==null){
+                try{
+                    byte[] point=dec.decode(pk);
+                    if(point.length!=65||point[0]!=4)continue;
+                    AlgorithmParameters ec=AlgorithmParameters.getInstance("EC");
+                    ec.init(new java.security.spec.ECGenParameterSpec("secp256r1"));
+                    java.security.spec.ECPoint xy=new java.security.spec.ECPoint(
+                        new java.math.BigInteger(1,Arrays.copyOfRange(point,1,33)),new java.math.BigInteger(1,Arrays.copyOfRange(point,33,65)));
+                    KeyFactory.getInstance("EC").generatePublic(new java.security.spec.ECPublicKeySpec(xy,ec.getParameterSpec(java.security.spec.ECParameterSpec.class)));
+                }catch(IllegalArgumentException|GeneralSecurityException invalid){continue;}
+                changes.putString(name,pk);dirty=true;
+            }
+            accepted.put(dev,pk);
         }
         if(dirty&&!changes.commit())throw new IOException();
+        directory.put(account,accepted);
     }
     boolean trusted(String peer){
-        JSONObject u=users.get(peer);
-        return u!=null&&!pin(peer).isEmpty()&&pin(peer).equals(u.optString("pub"));
+        Map<String,String> keys=directory.get(peer);JSONObject person=users.get(peer);
+        return person!=null&&keys!=null&&!keys.isEmpty()&&person.optJSONArray("keys")!=null&&keys.size()==person.optJSONArray("keys").length();
     }
     byte[] local(boolean seal,String id,String peer,String kind,byte[] data)throws Exception{
         return wrap(seal,new SecretKeySpec(storage,"AES"),scope+"|"+id+"|"+peer+"|"+kind,data);
@@ -394,11 +369,24 @@ class Client {
     String push(String peer,String kind,JSONObject value)throws Exception{
         if(!trusted(peer))throw new Failure("key");
         String id=id();
-        byte[] b=packet(true,identity,pin(peer),me,peer,kind,id,value.toString().getBytes(UTF_8));
+        byte[] contentKey=rand(32);
+        JSONObject wraps=new JSONObject();
         String room=value.optString("room");JSONObject group=rooms.get(room);
         boolean mirror=!value.optBoolean("story")&&!value.optString("op").startsWith("story")&&!"rtc".equals(kind);
         if(group!=null){List<String> recipients=members(group);recipients.remove(me);mirror=!recipients.isEmpty()&&peer.equals(recipients.get(0));}
-        call("send","target",peer,"kind",kind,"id",id,"body",enc.encodeToString(b),"mirror",mirror,
+        mirror=mirror&&(kind.equals("text")||kind.equals("file"));
+        byte[] b;
+        try{
+            b=wrap(true,new SecretKeySpec(contentKey,"AES"),"mail:"+id,value.toString().getBytes(UTF_8));
+            Map<String,String> recipients=new LinkedHashMap<>(directory.get(peer));
+            if(mirror&&directory.containsKey(me))recipients.putAll(directory.get(me));
+            recipients.remove(deviceId);
+            for(Map.Entry<String,String> receiver:recipients.entrySet()){
+                byte[] encrypted=packet(true,identity,receiver.getValue(),me,peer,kind,id,contentKey);
+                wraps.put(receiver.getKey(),enc.encodeToString(encrypted));
+            }
+        }finally{Arrays.fill(contentKey,(byte)0);}
+        call("send","target",peer,"kind",kind,"id",id,"body",enc.encodeToString(b),"wraps",wraps,"mirror",mirror,
              "room",room,"revision",group==null?0:group.optLong("revision"));
         return id;
     }
@@ -482,7 +470,11 @@ class Client {
         JSONObject r=call("sync");JSONArray list=r.getJSONArray("users"),mail=r.getJSONArray("mail");
         users.clear();unseen.clear();
         for(int i=0;i<list.length();i++){JSONObject u=list.getJSONObject(i);users.put(u.getString("user"),u);}
-        rememberFirstKeys();nick=r.optString("nick",nick);handle=r.optString("handle","");
+        directory.clear();deviceId=r.getString("device");
+        remember(me,r.getJSONArray("own"));
+        if(!pub(identity).equals(directory.get(me).get(deviceId)))throw new Failure("device");
+        for(String user:users.keySet())remember(user,users.get(user).optJSONArray("keys"));
+        nick=r.optString("nick",nick);handle=r.optString("handle","");
         roster(r.getJSONArray("rooms"));
         String status="";int processed=0;
         for(int i=0;i<mail.length();i++){
@@ -499,7 +491,12 @@ class Client {
             }
             try{
                 byte[] b=dec.decode(call("fetch","id",id).getString("body"));
-                byte[] decrypted=packet(false,identity,pin(peer),from,dest,kind,id,b);
+                String pk=directory.getOrDefault(from,Collections.emptyMap()).get(item.getString("source"));
+                if(pk==null){skipped.add(id);continue;}
+                byte[] contentKey=packet(false,identity,pk,from,dest,kind,id,dec.decode(item.getString("wrap")));
+                byte[] decrypted;
+                try{decrypted=wrap(false,new SecretKeySpec(contentKey,"AES"),"mail:"+id,b);}
+                finally{Arrays.fill(contentKey,(byte)0);}
                 JSONObject msg=new JSONObject(new String(decrypted,UTF_8));
                 if(kind.equals("rtc")&&!from.equals(me))incoming.signal(peer,msg);
                 if(kind.equals("ask"))reply(peer,id,msg);

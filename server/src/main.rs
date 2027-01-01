@@ -224,7 +224,7 @@ mod tests{
         let access=app.run(login(&a),100).unwrap();
         let tok=&access["token"];
         let mut pk=[1u8;65];pk[0]=4;
-        let bind=|token:&V|json!({"op":"bind","token":token,"pub":B64.encode(pk)});
+        let bind=|token:&V|{let mut point=pk;point[1..33].copy_from_slice(&random());json!({"op":"bind","token":token,"pub":B64.encode(point)})};
         assert_eq!(app.run(bind(tok),101).unwrap(),json!({}));
         let b=app.run(json!({"op":"create","token":tok,"nick":"user"}),102).unwrap();
         let user=app.run(login(&b),102).unwrap();

@@ -15,20 +15,20 @@ final class Lang {
         {"فعال کن","Enable"}, // 4
         {"دستگاه‌های متصل  •  ","Linked devices  •  "}, // 5
         {" / ۴"," / 4"}, // 6
-        {"اتصال گوشی جدید","Link a new phone"}, // 7
-        {"باطل کردن کد اتصال","Cancel pairing code"}, // 8
-        {"کد اتصال باطل شد","Pairing code cancelled"}, // 9
-        {"  •  اصلی","  •  Primary"}, // 10
+        {"برای گوشی جدید دامنه، نام کاربری و رمز را وارد کن. ورود پنجم جای قدیمی‌ترین نشست را می‌گیرد.","Sign in with the domain, login name and password. A fifth phone replaces the oldest session."}, // 7
+        {"",""}, // 8
+        {"",""}, // 9
+        {"",""}, // 10
         {"  •  این گوشی","  •  This phone"}, // 11
         {"قطع دسترسی این دستگاه","Revoke this device"}, // 12
         {"دسترسی این دستگاه قطع شود؟","Revoke access for this device?"}, // 13
         {"داده‌های قبلاً دریافت‌شده از راه دور پاک نمی‌شوند.","Previously downloaded data will remain on the device."}, // 14
         {"قطع دسترسی","Revoke"}, // 15
-        {"فقط برای گوشی خودت","Only use this on your own phone"}, // 16
-        {"این کد موقت به همراه رمز حساب، هویت رمزنگاری و مخاطبان فعال را به دستگاه جدید منتقل می‌کند. کد را فقط روی گوشی دوم خودت وارد کن. تاریخچهٔ قبلی منتقل نمی‌شود.","This temporary code and your password transfer your encryption identity and contact keys to another device. Only enter it on your own phone. Existing history stays here."}, // 17
-        {"ساخت کد","Create code"}, // 18
-        {"کد اتصال • معتبر تا ۵ دقیقه","Pairing code • Valid for 5 minutes"}, // 19
-        {"روی گوشی دوم، دامنه و مشخصات همین حساب را وارد کن و «اتصال به حساب موجود» را بزن.","On your other phone, enter the same domain and credentials, then tap Link to existing account."}, // 20
+        {"",""}, // 16
+        {"",""}, // 17
+        {"",""}, // 18
+        {"",""}, // 19
+        {"",""}, // 20
         {"ویرایش نام","Edit name"}, // 21
         {"نام جدید","New name"}, // 22
         {"ذخیره","Save"}, // 23
@@ -53,16 +53,16 @@ final class Lang {
         {"دامنهٔ سرور","Server domain"}, // 42
         {"نام کاربری","Login name"}, // 43
         {"رمز عبور","Password"}, // 44
-        {"باز کردن با قفل گوشی","Unlock with device lock"}, // 45
-        {"کد اتصال پنج دقیقه‌ای","5-minute pairing code"}, // 46
-        {"اتصال به حساب موجود","Link to existing account"}, // 47
-        {"ورود معمولی","Standard sign-in"}, // 48
+        {"ادامهٔ نشست قبلی","Resume session"}, // 45
+        {"",""}, // 46
+        {"",""}, // 47
+        {"",""}, // 48
         {"ورود به حساب","Sign in"}, // 49
         {"هر سه فیلد را وارد کن","Fill in all three fields"}, // 50
         {"نشست ۴۸ ساعته  •  اتصال امن به دامنهٔ شخصی","48-hour session  •  Private server"}, // 51
         {"فارسی","فارسی"}, // 52
-        {"باز کردن پیام‌ها","Unlock messages"}, // 53
-        {"ابتدا قفل امن گوشی را فعال کن","Set a screen lock on your phone first"}, // 54
+        {"",""}, // 53
+        {"",""}, // 54
         {"اتصال امن به سرور…","Connecting securely…"}, // 55
         {"همگام‌سازی…","Syncing…"}, // 56
         {"برای ضبط صدا اجازهٔ میکروفون لازم است","Allow microphone access to record voice messages"}, // 57
@@ -72,10 +72,10 @@ final class Lang {
         {"این آیدی قبلاً گرفته شده است","This username is taken"}, // 61
         {"نام کاربری یا رمز درست نیست","Incorrect login or password"}, // 62
         {"نشست تمام شد. دوباره وارد شو","Session expired. Sign in again."}, // 63
-        {"کد اتصال نامعتبر یا منقضی است","Invalid or expired pairing code"}, // 64
+        {"ابتدا سرور را به ۰٫۶ ارتقا بده","Update the server to 0.6 first"}, // 64
         {"ظرفیت تکمیل است","Capacity reached"}, // 65
         {"عضویت یا مجوز تغییر کرده است. دوباره بررسی کن","Membership or permissions changed. Check again."}, // 66
-        {"این حساب به گوشی دیگری متصل است","This account is linked to another phone"}, // 67
+        {"کلید این نصب با حساب همخوان نیست","Unexpected installation key"}, // 67
         {"استوری باید عکس یا ویدیوی حداکثر ۸ مگابایتی باشد","Choose a photo or video up to 8 MB"}, // 68
         {"درخواست حذف به همه نرسید. دوباره تلاش کن.","Some recipients missed the deletion request. Try again."}, // 69
         {"فایل باید حداکثر ۳۲ مگابایت باشد","File limit is 32 MB"}, // 70
@@ -160,12 +160,12 @@ final class Lang {
         {"حریم خصوصی","Privacy"}, // 149
         {"ارسال رسید خواندن پیام","Read receipts"}, // 150
         {"ارسال رسید بازدید استوری","Story view receipts"}, // 151
-        {"قفل فوری برنامه","Lock app now"}, // 152
+        {"",""}, // 152
         {"خروج از حساب","Log out"}, // 153
         {"تعویض حالت شب و روز","Switch theme"}, // 154
         {"گروه جدید","New group"}, // 155
         {"کانال جدید","New channel"}, // 156
-        {"قفل کردن","Lock"}, // 157
+        {"",""}, // 157
         {"استوری تازه\nفقط برای مخاطب‌های انتخابی","New story\nSelected contacts only"}, // 158
         {"مشاهدهٔ استوری‌ها و بازدیدها","Stories and views"}, // 159
         {"استوری متنی","Text story"}, // 160
@@ -247,7 +247,7 @@ final class Lang {
         {"  •  سازنده","  •  Owner"}, // 236
         {"  •  مدیر","  •  Admin"}, // 237
         {"  •  محدود","  •  Restricted"}, // 238
-        {"قفل برنامه","Lock app"}, // 239
+        {"",""}, // 239
         {"رسانه‌ها و فایل‌ها","Media and files"}, // 240
         {"فایلی در این گفتگو نیست","No files in this chat"}, // 241
         {"پیوست تا ۳۲ مگابایت","Attachments up to 32 MB"}, // 242

@@ -39,7 +39,7 @@ public class LiveTest {
         }
         void start(JSONObject account)throws Exception{
             scope=me=account.getString("user");
-            token=call("login","proof",Box.hex(Box.rand(32)),"user",me,"pass",account.getString("pass")).getString("token");
+            token=call("login","api",6,"proof",Box.hex(Box.rand(32)),"user",me,"pass",account.getString("pass")).getString("token");
             byte[] pair=Box.identity();
             Field identity=Client.class.getDeclaredField("identity");identity.setAccessible(true);identity.set(this,pair);
             Field key=Client.class.getDeclaredField("storage");key.setAccessible(true);key.set(this,Box.rand(32));
@@ -60,18 +60,16 @@ public class LiveTest {
             assertTrue(a.trusted(b.me));assertTrue(b.trusted(a.me));
             a.call("handle","handle","@Empathy_77");b.sync();
             assertEquals("empathy_77",b.users.get(a.me).getString("handle"));
-            String pinned=b.pin(a.me);b.users.get(a.me).put("pub",Box.pub(Box.identity()));b.rememberFirstKeys();
-            assertFalse(b.trusted(a.me));assertEquals(pinned,b.pin(a.me));b.sync();assertTrue(b.trusted(a.me));
-            String code=a.linkCode();Phone paired=new Phone();paired.scope=paired.me=a.me;
-            JSONObject bundle=paired.redeem(new JSONObject(new String(Files.readAllBytes(Paths.get(path)),UTF_8)).getString("pass"),code);
+            String pinned=b.directory.get(a.me).get(a.deviceId);
+            JSONArray replaced=new JSONArray().put(obj("id",a.deviceId,"pub",Box.pub(Box.identity())));
+            b.remember(a.me,replaced);assertFalse(b.trusted(a.me));b.sync();
+            assertEquals(pinned,b.directory.get(a.me).get(a.deviceId));assertTrue(b.trusted(a.me));
             JSONObject root=new JSONObject(new String(Files.readAllBytes(Paths.get(path)),UTF_8));
-            paired.token=paired.call("login","user",a.me,"pass",root.getString("pass"),"proof",bundle.getString("proof")).getString("token");
-            Field linkedId=Client.class.getDeclaredField("identity");linkedId.setAccessible(true);
-            linkedId.set(paired,Box.dec.decode(bundle.getString("identity")));
-            Field localKey=Client.class.getDeclaredField("storage");localKey.setAccessible(true);localKey.set(paired,Box.rand(32));
-            paired.initTables(SQLiteDatabase.create(null));paired.sync();
+            Phone paired=new Phone();paired.open("chat.example.org",a.me,root.getString("pass"));
+            assertTrue(paired.master);paired.sync();a.sync();b.sync();
             assertEquals(2,a.call("devices").getJSONArray("list").length());
-            assertEquals(a.pin(b.me),paired.pin(b.me));
+            assertNotEquals(paired.deviceId,a.deviceId);
+            assertNotEquals(pinned,b.directory.get(a.me).get(paired.deviceId));
             a.publish(b.me,obj("text","پیام آزمایشی"),null);
             paired.sync();assertEquals("پیام آزمایشی",paired.messages(b.me,10,"").get(0).getString("text"));
             b.sync();assertEquals("پیام آزمایشی",b.messages(a.me,10,"").get(0).getString("text"));
@@ -82,7 +80,7 @@ public class LiveTest {
             a.publish(room,obj("text","group"),null);b.sync();assertEquals(1,b.messages(room,10,"").size());
             final String[] signal={""};b.incoming=(peer,s)->signal[0]=s.optString("sdp");
             a.push(b.me,"rtc",obj("from",a.me,"sid",Box.id(),"type","offer","sdp","call-test"));b.sync();assertEquals("call-test",signal[0]);
-            a.call("revoke","id",Box.fp(bundle.getString("proof")));paired.close();
+            a.call("revoke","id",paired.deviceId);paired.close();a.sync();b.sync();
             a.stories.post(Collections.singletonList(b.me),"آزمایش استوری","",null,1);
             b.sync();JSONObject story=b.stories.feed().get(0);
             assertEquals("آزمایش استوری",story.getString("text"));assertFalse(story.has("audience"));
@@ -101,9 +99,9 @@ public class LiveTest {
             assertNull(a.get("s:"+b.me,media.getString("id")));
             try{a.call("profile","nick"," ");fail();}catch(Client.Failure e){assertEquals("invalid",e.reason);}
             JSONObject user=a.call("create","nick","Cold start");
-            Phone first=new Phone();first.open("chat.example.org",user.getString("user"),user.getString("pass"),"");
+            Phone first=new Phone();first.open("chat.example.org",user.getString("user"),user.getString("pass"));
             String prior=first.token;first.close();
-            Phone restored=new Phone();restored.open(restored.prefs.getString("host",""),restored.prefs.getString("me",""),null,null);
+            Phone restored=new Phone();restored.open(restored.prefs.getString("host",""),restored.prefs.getString("me",""),null);
             assertEquals(prior,restored.token);assertEquals("Cold start",restored.nick);restored.close();
         }finally{a.close();b.close();}
     }

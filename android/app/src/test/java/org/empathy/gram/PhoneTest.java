@@ -56,8 +56,9 @@ public class PhoneTest {
                 JSONObject args=obj(fields);String dest=args.getString("target");
                 byte[] cipher=Box.dec.decode(args.getString("body"));
                 assertTrue(cipher.length<=32768);
-                byte[] data=Box.packet(false,phones.get(dest),Box.pub(owner),A,dest,
-                    args.getString("kind"),args.getString("id"),cipher);
+                byte[] key=Box.packet(false,phones.get(dest),Box.pub(owner),A,dest,
+                    args.getString("kind"),args.getString("id"),Box.dec.decode(args.getJSONObject("wraps").getString(Box.fp(dest))));
+                byte[] data=Box.wrap(false,new javax.crypto.spec.SecretKeySpec(key,"AES"),"mail:"+args.getString("id"),cipher);
                 delivered.computeIfAbsent(dest,k->new ArrayList<>()).add(
                     new JSONObject(new String(data,java.nio.charset.StandardCharsets.UTF_8)));
                 return obj();
@@ -69,8 +70,9 @@ public class PhoneTest {
         for(int i=0;i<70;i++){
             String k=String.format(Locale.ROOT,"member-%024d",i);
             phones.put(k,Box.identity());String pk=Box.pub(phones.get(k));
-            sender.users.put(k,obj("nick","مخاطب "+i,"user",k,"pub",pk,"ban",""));
-            sender.prefs.edit().putString(sender.scope+":"+k,pk).apply();
+            JSONArray keys=new JSONArray().put(obj("id",Box.fp(k),"pub",pk));
+            sender.users.put(k,obj("nick","مخاطب "+i,"user",k,"pub",pk,"keys",keys,"ban",""));
+            sender.remember(k,keys);
         }
         List<String> all=new ArrayList<>(phones.keySet());
         try{sender.createRoom("زیاد",all,false);fail("71 accepted");}catch(Client.Failure e){assertEquals("invalid",e.reason);}
@@ -100,7 +102,7 @@ public class PhoneTest {
     }
     @Test public void phone()throws Exception{
         ActivityController<Main> c=Robolectric.buildActivity(Main.class).setup();a=c.get();
-        assertFalse(a.open);frame("login");
+        assertFalse(a.open);assertNull(a.root.findViewWithTag("linkCode"));frame("login");
         EditText login=a.root.findViewWithTag("loginUser"),password=a.root.findViewWithTag("password");
         login.setText("test-login");password.setText("temporary");
         c.pause().stop().restart().start().resume();
