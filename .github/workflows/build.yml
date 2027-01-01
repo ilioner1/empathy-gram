@@ -48,6 +48,10 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric/android-all-instrumented
+          key: android-14-35-robolectric-i7-v1
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.11.1'

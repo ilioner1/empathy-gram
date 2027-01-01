@@ -5,6 +5,7 @@ android {
     testOptions {
         unitTests.includeAndroidResources = true
         unitTests.all {
+            systemProperty 'robolectric.dependency.repo.url', 'https://repo.maven.apache.org/maven2'
             testLogging { exceptionFormat = 'full' }
             systemProperty 'java.library.path', rootProject.file('../target/debug').absolutePath
             systemProperty 'eg.frames', project.layout.buildDirectory.dir('frames').get().asFile.absolutePath
