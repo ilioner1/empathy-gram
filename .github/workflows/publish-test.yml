@@ -1,0 +1,243 @@
+name: Publish tested Empathy Gram 0.6.0
+on:
+  push:
+    branches: [publish-v0.6.0-test]
+    paths: ['.github/workflows/publish-test.yml']
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    if: github.repository == 'ilioner1/empathy-gram'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Verify and publish the tested build and sample Android screens
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ilioner1/empathy-gram
+        run: |
+          set -euo pipefail
+          api="repos/$GH_REPO/actions/artifacts"
+          apk=Empathy-Gram-0.6.0-test.apk
+          server=empathy-gram-linux-x86_64.zip
+          gh api "$api/18428671108/zip" > android.zip
+          gh api "$api/18428915572/zip" > "$server"
+          gh api "$api/18428701216/zip" > frames.zip
+          echo '7f34f34093aaf4c2eb07f05541d7e2ee622d321432484758ec713908fa6e34cc  frames.zip' | sha256sum -c -
+          echo '2e5de019fd008718f39c3e180388fc266dc87c59e9e0dc1c666f4bc0f53d768b  android.zip' | sha256sum -c -
+          echo '4533dd8443fe8bef8e387e1684d84bbb1f3d847a9ef45524f847b36c754ceef9  empathy-gram-linux-x86_64.zip' | sha256sum -c -
+          unzip -p android.zip app-debug.apk > "$apk"
+          unzip -p "$server" target/release/empathy-gram > empathy-gram
+          echo 'c082db3ff58c96447351ba63b53d65b66e0ebf28ee9af395be7a58253a3ae8e3  Empathy-Gram-0.6.0-test.apk' | sha256sum -c -
+          echo '742a89164c6167b066b8546667352439d3a425ab6f81c1b6cce1bdd26c2dbf23  empathy-gram' | sha256sum -c -
+          # Transfer the locally signed APK using the byte-identical prefix of the verified build.
+          python3 - "$apk" <<'PY'
+          import base64, zlib, pathlib, sys
+          path=pathlib.Path(sys.argv[1])
+          data="""
+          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
+          """
+          path.write_bytes(path.read_bytes()[:37193728]+zlib.decompress(base64.b64decode(data)))
+          PY
+          echo 'ad6ea9421111f59f848340842e1e70ea23b6e462578c20ddfa58e81942ef47d7  Empathy-Gram-0.6.0-test.apk' | sha256sum -c -
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;35.0.0" > /dev/null
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$apk" | tee /tmp/certs
+          grep -Fi 'Signer #1 certificate SHA-256 digest: e97975e15b597457fb0b5626ba4057f081f00b6c297761624957618ae65a8ae2' /tmp/certs
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" > /tmp/meta
+          grep -F "package: name='org.empathy.gram' versionCode='8' versionName='0.6.0-test'" /tmp/meta
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
+          "$sdk/sdkmanager" "platform-tools" "emulator" "system-images;android-34;google_apis;x86_64" "build-tools;35.0.0" > /dev/null
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          adb version
+          adb start-server
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          "$sdk/avdmanager" create avd -n eg -d pixel_5 -p "$ANDROID_AVD_HOME/eg.avd" -k 'system-images;android-34;google_apis;x86_64' -f <<< no
+          test -s "$ANDROID_AVD_HOME/eg.avd/config.ini"
+          printf 'avd.ini.encoding=UTF-8\npath=%s/eg.avd\ntarget=android-34\n' "$ANDROID_AVD_HOME" > "$ANDROID_AVD_HOME/eg.ini"
+          "$ANDROID_HOME/emulator/emulator" -list-avds | grep -Fx eg
+          if [[ -e /dev/kvm && ! -w /dev/kvm ]]; then
+            sudo chown "$(id -u)" /dev/kvm
+          fi
+          "$ANDROID_HOME/emulator/emulator" -avd eg -no-window -no-snapshot -no-boot-anim -gpu swiftshader_indirect -noaudio -memory 3072 >/tmp/avd.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in {1..120}; do
+            kill -0 "$pid" || { tail -30 /tmp/avd.log; exit 1; }
+            if [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]]; then break; fi
+            sleep 2
+          done
+          [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]] || { tail -40 /tmp/avd.log; exit 1; }
+          adb shell input keyevent 82
+          adb install "$apk"
+          adb shell am start -W -n org.empathy.gram/.Main
+          sleep 3
+          adb shell pidof org.empathy.gram
+          adb shell dumpsys package org.empathy.gram > /tmp/initial
+          first=$(grep -m1 'firstInstallTime=' /tmp/initial)
+          adb install -r "$apk"
+          adb shell dumpsys package org.empathy.gram > /tmp/updated
+          test "$first" = "$(grep -m1 'firstInstallTime=' /tmp/updated)"
+          adb shell am start -W -n org.empathy.gram/.Main
+          sleep 3
+          adb shell pidof org.empathy.gram
+          echo "Verified in-place reinstall $first"
+          for page in dialogs profile english story settings group compose chat night admin login; do
+            unzip -p frames.zip "frames/$page.png" > "$page.png"
+          done
+          cat > notes.md <<'NOTES'
+          **Empathy Gram ۰٫۶٫۰ آزمایشی برای Android 10 به بالا و Ubuntu 24.04 روی x86_64**
+
+          - ورود روی گوشی تازه یا بعد از حذف برنامه با دامنه، نام کاربری ورود و رمز قبلی انجام می‌شود. حساب مستر هم همین مسیر را دارد. تأیید اثر انگشت و کد اتصال حذف شده‌اند. آیدی عمومی برای پیدا کردن مخاطب است.
+          - نشست معتبر تا ۴۸ ساعت با اتصال به سرور خودکار باز می‌شود. هر کس اطلاعات ورود شما را داشته باشد می‌تواند دستگاه اضافه کند، پیام‌های جدید بگیرد و به مجوزهای حساب دسترسی پیدا کند. حداکثر چهار نصب هم‌زمان مجاز است.
+          - ابتدا در پوشهٔ استخراج‌شدهٔ بستهٔ سرور، برای نصب فعال ۰٫۴ یا ۰٫۵ دستور `sudo bash deploy/upgrade-04.sh` را اجرا کنید. دوباره init نکنید. سپس همهٔ کاربران باید با نسخهٔ ۰٫۶ وارد شوند.
+          - اولین نصب ۰٫۶ از پیش‌نمایش‌های قدیمی جدا است. نسخهٔ قدیمی را در صورت نیاز به تاریخچه پاک نکنید. نصب تازه کلید مستقل دارد و تاریخچهٔ قبلی خودکار منتقل نمی‌شود. برای به‌روزرسانی‌های بعدی فقط APK امضاشده در Releases را بگیرید.
+
+          شناسهٔ برنامه `org.empathy.gram` و SHA-256 گواهی انتشار `e97975e15b597457fb0b5626ba4057f081f00b6c297761624957618ae65a8ae2` است.
+
+          برای معرفی دستگاه‌های جدید به سرور اعتماد می‌کنید. این نسخه مستقلاً ممیزی امنیتی نشده و برای ارتباطات حساس مناسب نیست.
+
+          [راهنمای نصب](https://github.com/ilioner1/empathy-gram/blob/d9a419ec0c03ee293964e340b2776cb268c10258/README.md) · [نتیجهٔ تست‌ها](https://github.com/ilioner1/empathy-gram/actions/runs/53207180774)
+
+          ### پیش‌نمایش اندروید با داده‌های ساختگی
+
+          <img width="180" alt="dialogs" src="https://github.com/ilioner1/empathy-gram/releases/download/v0.6.0-test/dialogs.png"> <img width="180" alt="story" src="https://github.com/ilioner1/empathy-gram/releases/download/v0.6.0-test/story.png"> <img width="180" alt="settings" src="https://github.com/ilioner1/empathy-gram/releases/download/v0.6.0-test/settings.png"> <img width="180" alt="group" src="https://github.com/ilioner1/empathy-gram/releases/download/v0.6.0-test/group.png"> <img width="180" alt="compose" src="https://github.com/ilioner1/empathy-gram/releases/download/v0.6.0-test/compose.png"> <img width="180" alt="chat" src="https://github.com/ilioner1/empathy-gram/releases/download/v0.6.0-test/chat.png"> <img width="180" alt="night" src="https://github.com/ilioner1/empathy-gram/releases/download/v0.6.0-test/night.png"> <img width="180" alt="admin" src="https://github.com/ilioner1/empathy-gram/releases/download/v0.6.0-test/admin.png"> <img width="180" alt="login" src="https://github.com/ilioner1/empathy-gram/releases/download/v0.6.0-test/login.png">
+
+          <img width="180" alt="Profile" src="https://github.com/ilioner1/empathy-gram/releases/download/v0.6.0-test/profile.png"> <img width="180" alt="English" src="https://github.com/ilioner1/empathy-gram/releases/download/v0.6.0-test/english.png">
+
+          ### SHA-256
+          NOTES
+          echo '```text' >> notes.md
+          sha256sum "$apk" "$server" >> notes.md
+          echo '```' >> notes.md
+          gh release create v0.6.0-test --target d9a419ec0c03ee293964e340b2776cb268c10258 --prerelease --title 'Empathy Gram 0.6.0 — نسخهٔ آزمایشی اندروید' --notes-file notes.md "$apk" "$server" dialogs.png profile.png english.png story.png settings.png group.png compose.png chat.png night.png admin.png login.png
+          gh release view v0.6.0-test --json url,isDraft,isPrerelease,assets --jq '{url,isDraft,isPrerelease,downloads:[.assets[]|{name,url,size,digest}]}'
