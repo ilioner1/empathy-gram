@@ -18,3 +18,9 @@ Ported on 2027-01-01 from the same GPL source revision listed above.
 - ActionBar/MessageDrawable.java supplies the message bubble path. Components/Switch.java is adapted as TelegramSwitch with local colors and Android ripple.
 - res/raw/tab_chats.json, tab_settings.json, tab_contacts.json and tab_calls.json are the original Telegram resources.
 - Lottie Android by Airbnb and AndroidX libraries are distributed under Apache-2.0. The backend, conversation data binding, key storage, sign-in, and resource translations are maintained by this project.
+
+## Android 0.7
+Adapted 2027-01-01 from the same Telegram Android revision (13.5.0), under GPL-2.0-or-later.
+- SettingsActivity.SettingCell with its gradient background, IconBackgroundColors, LayoutHelper, OutlineTextContainerView, SimpleFloatPropertyCompat, CombinedDrawable and the input/layout of FragmentSearchField are ported to the local package. The theme, text, search data and account actions are supplied by Empathy Gram. Dialog rows use DialogCell's two-line dimensions. FilterTabsView and DialogStoriesCell provided the reference for folder and collapsed story layout.
+- Vector and WebP resources from res/drawable and res/drawable-xxhdpi: settings_account, settings_chat, settings_privacy, settings_sounds, settings_data, settings_folders, settings_devices, settings_power, settings_language, filled_fab_compose_32, outline_search_1_24, input_mic, msg_input_attach2, input_smile, input_done, miniplayer_close, ic_ab_other, msg_calls, msg_videocall, msg_notifications, msg_contact, msg_groups, msg_channel, msg_leave, msg_archive, msg_pin, msg_secret, msg_gallery, msg_copy, msg_forward, msg_bot, msg_settings, msg_edit, msg_download, filled_premium_camera, msg_check_s, msg_halfcheck.
+- Account, storage, notifications, profile, contact and chat actions operate on Empathy Gram's own service. Telegram network, accounts and branding are not included. This is not a full build of Telegram.

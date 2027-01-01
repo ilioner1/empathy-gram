@@ -69,7 +69,7 @@ jobs:
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$apk"
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" > /tmp/metadata
           grep -E '^(package:|sdkVersion:|targetSdkVersion:|launchable-activity:)' /tmp/metadata
-          grep -q "package: name='org.empathy.gram' versionCode='8' versionName='0.6.0-test'" /tmp/metadata
+          grep -q "package: name='org.empathy.gram' versionCode='9' versionName='0.7.0-test'" /tmp/metadata
           if grep -q application-debuggable /tmp/metadata; then exit 1; fi
           unzip -l "$apk" | grep 'lib/arm64-v8a/libegcore.so'
           unzip -l "$apk" | grep 'lib/x86_64/libegcore.so'

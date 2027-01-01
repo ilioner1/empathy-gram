@@ -34,7 +34,7 @@ public class PhoneTest {
         root.setAlpha(1);a.stage.setAlpha(1);a.stage.setTranslationX(0);root.draw(new Canvas(bmp));
         File dir=new File(System.getProperty("eg.frames"));dir.mkdirs();
         try(FileOutputStream out=new FileOutputStream(new File(dir,key+".png"))){bmp.compress(Bitmap.CompressFormat.PNG,100,out);}
-        if(Arrays.asList("dialogs","chat","settings","english","profile","login").contains(key)){
+        if(Arrays.asList("dialogs","chat","photo","settings","english","profile","login").contains(key)){
             Bitmap small=Bitmap.createScaledBitmap(bmp,314,680,true);
             try(FileOutputStream out=new FileOutputStream(new File(dir,key+".jpg"))){small.compress(Bitmap.CompressFormat.JPEG,82,out);}
             small.recycle();
@@ -172,6 +172,31 @@ public class PhoneTest {
         assertEquals(1,a.client.messages(B,10,"سفر").size());
         a.shown=a.client.messages(B,50,"");assertEquals(4,a.shown.size());a.paintMessages(true);frame("chat");
         assertTrue("Persian message should fit",a.rows.findViewWithTag(mid) instanceof ViewGroup && ((ViewGroup)a.rows.findViewWithTag(mid)).getChildAt(0).getWidth()>a.d(120));
+        // A delayed attachment over the old 6 MB cutoff. It must appear with zero taps.
+        Bitmap picture=Bitmap.createBitmap(900,620,Bitmap.Config.ARGB_8888);
+        Canvas canvas=new Canvas(picture);Paint pen=new Paint(Paint.ANTI_ALIAS_FLAG);
+        pen.setShader(new LinearGradient(0,0,0,620,0xff74baf4,0xffffded0,Shader.TileMode.CLAMP));
+        canvas.drawRect(0,0,900,620,pen);pen.setShader(null);pen.setColor(0xffffecbf);canvas.drawCircle(608,210,76,pen);
+        for(int i=0;i<3;i++){
+            Path ridge=new Path();ridge.moveTo(0,620);
+            for(int x=0;x<=900;x++)ridge.lineTo(x,(float)(310+97*i+58*Math.sin(x*.009+i*2)+29*Math.cos(x*.015+i)));
+            ridge.lineTo(900,620);ridge.close();pen.setColor(new int[]{0xff759aac,0xff49748c,0xff24435a}[i]);canvas.drawPath(ridge,pen);
+        }
+        ByteArrayOutputStream bytes=new ByteArrayOutputStream();
+        assertTrue(picture.compress(Bitmap.CompressFormat.JPEG,90,bytes));
+        byte[] image=Arrays.copyOf(bytes.toByteArray(),6300000);
+        String photo=Box.id();int chunks=(image.length+Client.PART-1)/Client.PART;
+        for(int n=0;n<chunks;n++)a.client.putPart(B,photo,n,Arrays.copyOfRange(image,n*Client.PART,Math.min(image.length,(n+1)*Client.PART)));
+        a.client.save(photo,B,"file",obj("from",B,"text","mountains.jpg","mime","image/jpeg","at",60000,"size",image.length,"count",chunks));
+        a.client.stories.prune(System.currentTimeMillis());
+        assertArrayEquals(image,a.client.attachment(B,photo));
+        a.shown=a.client.messages(B,50,"");a.paintMessages(true);
+        a.worker.submit(()->{}).get(25,java.util.concurrent.TimeUnit.SECONDS);
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+        ImageView tile=a.rows.findViewWithTag("inline:"+photo);
+        assertNotNull(tile);assertNotNull("No automatic photo preview",tile.getDrawable());
+        assertTrue(a.pictures.get(B+"/"+photo).getWidth()<=720);
+        frame("photo");
         a.stickers();assertEquals(View.VISIBLE,a.palette.getVisibility());
         a.colors(true);a.showChat("");a.paintMessages(true);frame("night");
         a.peer="bot";a.admin();frame("admin");

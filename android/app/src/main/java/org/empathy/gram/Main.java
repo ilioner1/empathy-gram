@@ -116,7 +116,9 @@ public class Main extends MediaKit {
         }
     }
     final ExecutorService worker=Executors.newSingleThreadExecutor();
-    final android.util.LruCache<String,Drawable> pictures=new android.util.LruCache<>(12);
+    final android.util.LruCache<String,Bitmap> pictures=new android.util.LruCache<String,Bitmap>(12*1024*1024){
+        protected int sizeOf(String key,Bitmap image){return image.getAllocationByteCount();}
+    };
     Client client;
     volatile int generation;
     boolean open,master,active,polling,posting;
@@ -207,11 +209,20 @@ public class Main extends MediaKit {
         rows=null;scroll=null;composer=null;palette=null;replyBar=null;quoteLabel=null;sendButton=null;
         login(why);
     }
+    void loginField(LinearLayout body, EditText e){
+        OutlineTextContainerView border=new OutlineTextContainerView(this);
+        border.setText(e.getHint().toString());border.attachEditText(e);
+        e.setBackground(null);pad(e,14,0);e.setHintTextColor(Color.TRANSPARENT);
+        border.addView(e,-1,d(52));add(body,border,10);
+        Runnable animate=()->border.animateSelection(e.hasFocus(),e.hasFocus()||e.length()>0,true);
+        e.setOnFocusChangeListener((v,f)->animate.run());watch(e,v->animate.run());
+        border.animateSelection(false,e.length()>0,false);
+    }
     void login(String why){
         page("Empathy Gram","",null,null,null);head.setVisibility(View.GONE);
         ScrollView s=new ScrollView(this);s.setFillViewport(true);stage.addView(s,-1,-1);
-        LinearLayout body=box(false);body.setGravity(Gravity.CENTER);pad(body,30,25);s.addView(body,-1,-2);
-        ImageView mark=new ImageView(this);mark.setImageResource(R.drawable.mark);body.addView(mark,d(96),d(96));
+        LinearLayout body=box(false);body.setGravity(Gravity.CENTER);pad(body,24,24);s.addView(body,-1,-2);
+        ImageView mark=new ImageView(this);mark.setImageResource(R.drawable.mark);body.addView(mark,d(112),d(112));
         TextView heading=center("Empathy Gram",ink,28);heading.setTypeface(Typeface.DEFAULT_BOLD);add(body,heading,9);
         add(body,center(Lang.t(41),soft,15),0);
         EditText h=input(Lang.t(42)),u=input(Lang.t(43)),p=input(Lang.t(44));
@@ -220,12 +231,12 @@ public class Main extends MediaKit {
         for(EditText e:new EditText[]{h,u,p}){e.setTextDirection(View.TEXT_DIRECTION_LTR);e.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);}
         p.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
         if(client.prefs.contains("session"))add(body,button(Lang.t(45),this::resumeSession),8);
-        add(body,h,16);add(body,u,10);add(body,p,10);
+        loginField(body,h);loginField(body,u);loginField(body,p);
         TextView sign=button(Lang.t(49),()->{
             if(p.length()==0||u.length()==0||h.length()==0){notice(Lang.t(50),true);return;}
             authenticate(h.getText().toString(),u.getText().toString(),p.getText().toString());p.setText("");
         });
-        add(body,sign,18);p.setOnEditorActionListener((v,a,e)->{sign.performClick();return true;});
+        add(body,sign,22);p.setOnEditorActionListener((v,a,e)->{sign.performClick();return true;});
         add(body,center(Lang.t(51),soft,12),8);
         TextView language=center(Lang.en?"فارسی":"English",accent,16);language.setTag("language");action(language,()->changeLanguage(false));add(body,language,5);
         if(!why.isEmpty()){
@@ -452,6 +463,60 @@ public class Main extends MediaKit {
         return m.optString("text");
     }
     int nav,navTheme;
+    boolean storiesExpanded;
+    FrameLayout storiesStack;
+    LinearLayout folders;
+    void updateStories(){
+        if(storiesStack==null||nav!=0)return;
+        LinkedHashSet<String> seen=new LinkedHashSet<>();
+        for(JSONObject item:feed)seen.add(item.optString("from"));
+        storiesStack.removeAllViews();
+        int i=0;
+        for(String key:seen){
+            FrameLayout ring=new FrameLayout(this);ring.setBackground(gradient(0xff3ac891,0xff3d92ee,20));
+            FrameLayout edge=new FrameLayout(this);edge.setBackground(shape(paper,20));place(ring,edge,-1,-1,Gravity.CENTER,2);
+            place(edge,avatar(key,name(key),26),-1,-1,Gravity.CENTER,1);
+            FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(d(32),d(32),Gravity.CENTER_VERTICAL|Gravity.START);
+            lp.setMarginStart(d(i*18));storiesStack.addView(ring,0,lp);
+            if(++i==3)break;
+        }
+        storiesStack.setVisibility(i==0?View.GONE:View.VISIBLE);
+    }
+    void toggleStories(){
+        if(feed.isEmpty()){storyMenu();return;}
+        storiesExpanded=!storiesExpanded;fillHome();directory.scrollToPosition(0);
+    }
+    boolean inFolder(String k,int index){
+        boolean room=rooms.containsKey(k),channel=room&&rooms.get(k).optBoolean("channel");
+        if(flag("arch",k))return index==4;
+        return index==0||index==1&&!room||index==2&&room&&!channel||index==3&&channel;
+    }
+    void drawFolders(){
+        if(folders==null||nav!=0)return;
+        folders.removeAllViews();
+        for(int i=0;i<5;i++){
+            int pos=i,count=0;
+            for(Map.Entry<String,Integer> e:unread.entrySet())if(e.getValue()>0&&inFolder(e.getKey(),i))count++;
+            LinearLayout chip=box(true);chip.setGravity(Gravity.CENTER);pad(chip,10,0);
+            TextView label=bold(Lang.t(99+i),i==tab?accent:soft,14);single(label);chip.addView(label);
+            if(count>0){
+                TextView badge=bold(Integer.toString(count),paper,11);badge.setGravity(Gravity.CENTER);
+                badge.setBackground(shape(i==tab?accent:soft,9));pad(badge,4,0);badge.setMinWidth(d(16));
+                LinearLayout.LayoutParams bp=new LinearLayout.LayoutParams(-2,d(16));bp.setMarginStart(d(5));chip.addView(badge,bp);
+            }
+            chip.setSelected(i==tab);if(i==tab)chip.setBackground(shape((accent&0xffffff)|0x1a000000,16));
+            action(chip,()->switchFolder(pos));
+            folders.addView(chip,new LinearLayout.LayoutParams(-2,d(28)));
+            if(i==tab)chip.post(()->{if(chip.getParent()!=null)chip.requestRectangleOnScreen(new Rect(-d(8),0,chip.getWidth()+d(8),chip.getHeight()),false);});
+        }
+    }
+    void switchFolder(int to){
+        if(to<0||to>4||directory==null||nav!=0)return;
+        int from=tab;tab=to;filter="";if(lookup!=null)lookup.setText("");
+        hideKeys();fillHome();directory.scrollToPosition(0);
+        directory.setTranslationX(d((to>from)==Lang.en?44:-44));
+        directory.animate().translationX(0).setDuration(240).setInterpolator(CubicBezierInterpolator.EASE_OUT_QUINT).start();
+    }
     MainTabsLayout dock;
     RecyclerView directory;
     DialogRows adapter;
@@ -467,6 +532,7 @@ public class Main extends MediaKit {
     }
     void bottom(){
         int theme=paper+(Lang.en?10:0);
+        int[] order={0,1,4,3};
         if(dock!=null&&dock.getParent() instanceof ViewGroup)((ViewGroup)dock.getParent()).removeView(dock);
         boolean fresh=dock==null||navTheme!=theme;
         if(fresh){
@@ -476,7 +542,7 @@ public class Main extends MediaKit {
             glass.setStroke(1,night?0x4464829c:0x20000000);dock.setBackground(glass);dock.setElevation(d(6));
             String[] labels={Lang.t(93),Lang.t(94),Lang.t(95),Lang.t(96),Lang.t(97)};
             int[] res={R.raw.tab_chats,R.raw.tab_contacts,R.raw.tab_calls,0,R.raw.tab_settings};
-            for(int i=0;i<res.length;i++){
+            for(int i:order){
                 GlassTabView item=new GlassTabView(this,labels[i],res[i]);int index=i;
                 item.setOnClickListener(v->{if(nav==index&&directory!=null)directory.smoothScrollToPosition(0);else navigate(index);});
                 dock.addView(item);
@@ -487,32 +553,48 @@ public class Main extends MediaKit {
             new int[]{paper&0xffffff,(paper&0xffffff)|0xb8000000,paper}));
         place(stage,fade,-1,d(90),Gravity.BOTTOM,0);
         place(stage,dock,-1,d(60),Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL,12);
-        dock.setTabSelected(dock.getChildAt(nav),!fresh&&nav!=dockPage);dockPage=nav;
+        int pos=nav==4?2:nav==2?1:nav;
+        dock.setTabSelected(dock.getChildAt(pos),!fresh&&nav!=dockPage);dockPage=nav;
     }
     void home(){directoryPage(0);}
     void directoryPage(int index){
         nav=index;showingSearch=false;lookup=null;
-        page(index==0?"Empathy Gram":index==1?Lang.t(94):Lang.t(95),"","menu",this::menu,null);
-        title.setGravity(Gravity.CENTER);
-        head.addView(icon("search",Lang.t(98),accent,this::inlineSearch));
+        folders=null;storiesStack=null;
+        page(index==0?"Empathy Gram":index==1?Lang.t(94):Lang.t(95),"",index==2?"back":null,index==2?this::home:null,null);
         if(nav==0){
-            LinearLayout tabs=box(true);tabs.setBackgroundColor(paper);pad(tabs,5,0);
-            String[] labels={Lang.t(99),Lang.t(100),Lang.t(101),Lang.t(102),Lang.t(103)};
-            for(int i=0;i<labels.length;i++){
-                int pos=i;LinearLayout item=box(false);
-                TextView t=bold(labels[i],tab==i?accent:soft,14);t.setGravity(Gravity.CENTER);single(t);
-                item.addView(t,-1,d(36));View mark=new View(this);mark.setBackground(shape(i==tab?accent:Color.TRANSPARENT,3));
-                LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(d(32),d(3));lp.gravity=Gravity.CENTER_HORIZONTAL;item.addView(mark,lp);
-                action(item,()->{tab=pos;filter="";home();});fill(tabs,item);
-            }
-            root.addView(tabs,1,new LinearLayout.LayoutParams(-1,-2));
+            storiesStack=new FrameLayout(this);storiesStack.setContentDescription(Lang.t(130));
+            head.addView(storiesStack,0,new LinearLayout.LayoutParams(-2,d(44)));
+            head.setPaddingRelative(d(12),0,d(4),0);
+            action(storiesStack,this::toggleStories);
+            title.setTextColor(accent);title.setTypeface(Typeface.DEFAULT_BOLD);
+            action(title,this::toggleStories);
+        }
+        head.addView(icon(nav==1?"phone":"more",nav==1?Lang.t(95):Lang.t(222),ink,nav==1?()->directoryPage(2):this::menu));
+        inlineSearch(false);
+        if(nav==0){
+            HorizontalScrollView rail=new HorizontalScrollView(this);rail.setHorizontalScrollBarEnabled(false);
+            folders=box(true);pad(folders,10,5);rail.addView(folders,-2,-2);
+            root.addView(rail,root.indexOfChild(stage),new LinearLayout.LayoutParams(-1,d(42)));
         }
         directory=new RecyclerView(this);directory.setLayoutManager(new LinearLayoutManager(this));
         directory.setClipToPadding(false);directory.setPadding(0,0,0,d(nav==0?152:98));directory.setItemViewCacheSize(12);
         adapter=new DialogRows();directory.setAdapter(adapter);stage.addView(directory,-1,-1);
         if(nav==0){
             ImageView fab=icon("compose",Lang.t(104),W,this::compose);
-            fab.setBackground(gradient(0xff43b5fb,0xff1789ef,32));fab.setElevation(d(5));pad(fab,15,15);
+            fab.setBackground(shape(accent,32));fab.setElevation(d(4));pad(fab,12,12);
+            directory.addOnItemTouchListener(new RecyclerView.SimpleOnItemTouchListener(){
+                float downX,downY;
+                public boolean onInterceptTouchEvent(RecyclerView v,MotionEvent event){
+                    if(event.getActionMasked()==MotionEvent.ACTION_DOWN){downX=event.getX();downY=event.getY();}
+                    if(event.getActionMasked()==MotionEvent.ACTION_UP&&filter.isEmpty()){
+                        float x=event.getX()-downX,y=event.getY()-downY;
+                        if(Math.abs(x)>d(72)&&Math.abs(x)>Math.abs(y)*2){
+                            switchFolder(tab+((x<0)==Lang.en?1:-1));return true;
+                        }
+                        if(y>d(60)&&!v.canScrollVertically(-1)&&!feed.isEmpty()&&!storiesExpanded&&tab==0){toggleStories();return true;}
+                    }return false;
+                }
+            });
             FrameLayout.LayoutParams pos=new FrameLayout.LayoutParams(d(56),d(56),Gravity.END|Gravity.BOTTOM);
             pos.bottomMargin=d(88);pos.setMarginEnd(d(16));stage.addView(fab,pos);
             directory.addOnScrollListener(new RecyclerView.OnScrollListener(){
@@ -525,18 +607,21 @@ public class Main extends MediaKit {
                        .setInterpolator(CubicBezierInterpolator.EASE_OUT_QUINT).start();
                 }
             });
-        }else inlineSearch(false);
+        }
         fillHome();bottom();
     }
     void inlineSearch(){inlineSearch(true);}
     void inlineSearch(boolean focusIt){
         if(lookup==null){
-            lookup=input(Lang.t(105));lookup.setTag("lookup");lookup.setTextSize(16);pad(lookup,18,6);
-            lookup.setBackground(shape(bg,24));lookup.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
-            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,d(42));lp.setMargins(d(14),d(4),d(14),d(8));
-            root.addView(lookup,root.indexOfChild(stage),lp);
-            Runnable apply=()->{if(lookup!=null&&peer.isEmpty()&&nav<=2){filter=lookup.getText().toString().trim();fillHome();directory.scrollToPosition(0);}};
-            watch(lookup,q->{ui.removeCallbacks(apply);ui.postDelayed(apply,90);});
+            FragmentSearchField searchField=new FragmentSearchField(this,nav==0?(Lang.en?"Search Chats":"جست‌وجو در گفتگوها"):Lang.t(105));
+            EditText field=lookup=searchField.editText;field.setTag("lookup");
+            field.setOnFocusChangeListener((v,f)->{if(f)showingSearch=true;});
+            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,d(40));lp.setMargins(d(14),0,d(14),d(6));
+            root.addView(searchField,root.indexOfChild(stage),lp);
+            Runnable apply=()->{if(field==lookup&&peer.isEmpty()&&nav<=2&&directory!=null){
+                filter=field.getText().toString().trim();fillHome();directory.scrollToPosition(0);
+            }};
+            watch(field,q->{ui.removeCallbacks(apply);ui.postDelayed(apply,90);});
             lookup.setOnEditorActionListener((v,a,e)->{apply.run();hideKeys();return true;});
         }
         if(focusIt){showingSearch=true;focus(lookup);}
@@ -552,10 +637,11 @@ public class Main extends MediaKit {
             });
         }
         List<String> next=new ArrayList<>();
-        if(nav==0&&tab==0&&filter.isEmpty()){next.add("#stories");if(master)next.add("bot");}
+        updateStories();drawFolders();
+        if(nav==0&&tab==0&&filter.isEmpty()){if(storiesExpanded)next.add("#stories");if(master)next.add("bot");}
         for(String k:keys){
             boolean room=rooms.containsKey(k),channel=room&&rooms.get(k).optBoolean("channel");
-            if(nav==0&&filter.isEmpty()&&(flag("arch",k)!=(tab==4)||tab==1&&room||tab==2&&(!room||channel)||tab==3&&!channel))continue;
+            if(nav==0&&filter.isEmpty()&&!inFolder(k,tab))continue;
             if(nav==2&&(!trusted.contains(k)||!ban(k).isEmpty()))continue;
             if(matches(k,filter))next.add(k);
         }
@@ -593,22 +679,29 @@ public class Main extends MediaKit {
     }
     void contact(LinearLayout parent,String k,boolean admin){
         String display=name(k);JSONObject lastMessage=latest.get(k);String status=ban(k);
-        LinearLayout row=box(true);row.setBackgroundColor(!admin&&flag("pin",k)?panel:paper);pad(row,13,10);
-        View pic=avatar(face(k),display,55);row.addView(pic,d(55),d(55));
-        LinearLayout lines=box(false);pad(lines,12,0);fill(row,lines);
+        LinearLayout row=box(true);row.setBackgroundColor(!admin&&flag("pin",k)?panel:paper);pad(row,11,9);
+        View pic=avatar(face(k),display,52);row.addView(pic,d(52),d(52));
+        LinearLayout lines=box(false);pad(lines,13,0);fill(row,lines);
         if(!status.isEmpty()){
             TextView warning=bold(explain(status),RED,13);lines.addView(warning,-1,-2);
         }
-        TextView label=bold(display,ink,17);single(label);lines.addView(label,-1,-2);
+        TextView label=bold(display,ink,17);label.setTypeface(Typeface.DEFAULT_BOLD);single(label);lines.addView(label,-1,-2);
         String second=admin?k:k.equals("bot")?Lang.t(109):lastMessage!=null?
             (me.equals(lastMessage.optString("from"))&&!k.equals(me)?Lang.t(110):"")+preview(lastMessage):
             k.equals(me)?Lang.t(111):rooms.containsKey(k)?Client.members(rooms.get(k)).size()+Lang.t(112):
             users.get(k).optString("pub").isEmpty()?Lang.t(113):trusted.contains(k)?Lang.t(114):Lang.t(79);
         if(!admin&&lastMessage!=null&&!client.prefs.getBoolean(scope+"/previews",true))second=Lang.t(115);
         if(!k.equals(me)&&!tag(k).isEmpty()&&(admin||lastMessage==null||!filter.isEmpty()||nav==1||nav==2))second=tag(k)+(admin?"  •  "+k:"");
-        TextView preview=text(second,k.equals("bot")?accent:soft,14);single(preview);add(lines,preview,5);
+        TextView preview=text(second,soft,16);single(preview);add(lines,preview,2);
         LinearLayout tail=box(false);tail.setGravity(Gravity.CENTER);
-        if(lastMessage!=null&&!admin)tail.addView(text(time(lastMessage.optLong("at")),soft,12));
+        tail.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
+        if(lastMessage!=null&&!admin){
+            LinearLayout meta=box(true);
+            if(me.equals(lastMessage.optString("from"))&&!k.equals(me)){
+                ImageView tick=icon("outcheck","",0xff48af56,null);pad(tick,0,0);meta.addView(tick,d(16),d(16));
+            }
+            meta.addView(text(time(lastMessage.optLong("at")),soft,12));tail.addView(meta);
+        }
         int count=unread.getOrDefault(k,0);
         if(count>0&&!admin){
             TextView badge=center(String.valueOf(count),W,13);badge.setBackground(shape(0xff3fa5e5,14));pad(badge,7,2);
@@ -619,6 +712,7 @@ public class Main extends MediaKit {
             buttons.addView(icon("phone",Lang.t(117),accent,()->calls.begin(k,false)));
             buttons.addView(icon("video",Lang.t(118),accent,()->calls.begin(k,true)));row.addView(buttons);
         }else row.addView(tail);
+        if(lastMessage!=null&&!admin&&nav!=2&&tail.getChildCount()==1)tail.addView(new View(this),1,d(22));
         action(row,()->{if(admin)manage(k,display);else visit(k);});
         if(!admin&&!k.equals("bot"))row.setOnLongClickListener(v->{
             LinearLayout list=sheet(display);
@@ -627,7 +721,7 @@ public class Main extends MediaKit {
             return true;
         });
         parent.addView(row,-1,-2);View divider=new View(this);divider.setBackgroundColor(line);
-        LinearLayout.LayoutParams dp=new LinearLayout.LayoutParams(-1,1);dp.setMarginStart(d(80));parent.addView(divider,dp);
+        LinearLayout.LayoutParams dp=new LinearLayout.LayoutParams(-1,1);dp.setMarginStart(d(76));parent.addView(divider,dp);
     }
     void visit(String k){
         if(users.containsKey(k)&&!trusted.contains(k)){
@@ -673,34 +767,51 @@ public class Main extends MediaKit {
     }
     LinearLayout panelPage(int pageId,String name){
         nav=pageId;directory=null;adapter=null;lookup=null;showingSearch=false;
-        dismiss();page(name,"","back",this::home,null);
-        stage.setBackgroundColor(bg);
-        ScrollView view=new ScrollView(this);view.setClipToPadding(false);view.setPadding(d(12),d(12),d(12),d(102));
-        LinearLayout list=box(false);list.setGravity(Gravity.TOP);list.setBackground(shape(paper,22));pad(list,6,10);
+        dismiss();page(name,"",null,null,null);
+        head.setPaddingRelative(d(10),0,d(4),0);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        head.addView(icon("more",Lang.t(222),ink,this::menu));
+        ScrollView view=new ScrollView(this);view.setClipToPadding(false);view.setVerticalScrollBarEnabled(false);
+        view.setPadding(0,0,0,d(100));
+        LinearLayout list=box(false);list.setGravity(Gravity.TOP);
         view.addView(list,-1,-2);stage.addView(view,-1,-1);bottom();return list;
     }
     void profilePage(){
         LinearLayout list=panelPage(3,Lang.t(96));
-        LinearLayout hero=box(false);hero.setGravity(Gravity.CENTER);pad(hero,10,14);
-        hero.addView(avatar(me,myName,92),d(92),d(92));
-        TextView nick=bold(myName,ink,24);nick.setGravity(Gravity.CENTER);add(hero,nick,10);
-        TextView label=center(myHandle.isEmpty()?Lang.t(127):tag(me),accent,16);
-        action(label,this::editHandle);hero.addView(label,-1,-2);TextView hostname=center(client.host,soft,14);pad(hostname,8,2);hero.addView(hostname,-1,-2);list.addView(hero,-1,-2);
-        if(!myHandle.isEmpty())option(list,"copy",Lang.t(128),()->copyHandle(tag(me)));
-        option(list,"user",Lang.t(129),this::editHandle);
-        option(list,"photo",Lang.t(130),this::storyMenu);
+        head.setVisibility(View.GONE);
+        int sky=night?0xff30445c:0xff569ad6;
+        LinearLayout hero=box(false);hero.setGravity(Gravity.CENTER_HORIZONTAL);
+        hero.setBackground(gradient(night?0xff1e2d43:0xff72b4ec,sky,0));pad(hero,12,10);
+        LinearLayout tools=box(true);
+        tools.addView(icon("back",Lang.t(189),W,this::home));fill(tools,new View(this));
+        tools.addView(icon("more",Lang.t(222),W,this::menu));hero.addView(tools,-1,d(42));
+        View face=avatar(me,myName,100);hero.addView(face,d(100),d(100));action(face,this::storyMenu);
+        TextView nick=bold(myName,W,25);nick.setTypeface(Typeface.DEFAULT_BOLD);nick.setGravity(Gravity.CENTER);add(hero,nick,9);
+        TextView address=center(myHandle.isEmpty()?Lang.t(127):tag(me),0xffe6f4ff,15);pad(address,0,3);
+        action(address,this::editHandle);hero.addView(address,-1,-2);
+        LinearLayout actions=box(true);
+        String[] icons={"camera2","profile_edit","settings"};
+        String[] labels={Lang.t(130),Lang.en?"Edit Info":"ویرایش",Lang.t(97)};
+        Runnable[] callbacks={this::storyMenu,this::accountSettings,this::settings};
+        for(int i=0;i<3;i++){
+            LinearLayout button=box(false);button.setBackground(shape(0x23001e46,15));button.setGravity(Gravity.CENTER);
+            ImageView image=icon(icons[i],labels[i],W,null);pad(image,1,1);button.addView(image,d(26),d(26));
+            TextView label=bold(labels[i],W,13);label.setGravity(Gravity.CENTER);single(label);add(button,label,4);action(button,callbacks[i]);
+            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,d(68),1);lp.setMargins(d(3),0,d(3),d(5));actions.addView(button,lp);
+        }
+        add(hero,actions,16);list.addView(hero,-1,-2);
+        section(list,Lang.en?"Info":"اطلاعات");
+        if(!myHandle.isEmpty())option(list,"copy",tag(me),()->copyHandle(tag(me)));
+        option(list,"user",myHandle.isEmpty()?Lang.t(127):Lang.t(129),this::editHandle);
         option(list,"saved",Lang.t(87),()->go(me));
         if(master)option(list,"bot",Lang.t(88),()->go("bot"));
         option(list,"lock",Lang.t(131),this::devices);
-        option(list,"settings",Lang.t(97),this::settings);
+        option(list,"photo",Lang.t(130),this::storyMenu);
     }
-    void settings(){
-        LinearLayout list=panelPage(4,Lang.t(97));
-        option(list,"language",Lang.t(132),()->changeLanguage(true));
-        LinearLayout profile=box(true);profile.addView(avatar(me,myName,56),d(56),d(56));
-        LinearLayout labels=box(false);pad(labels,12,4);labels.addView(bold(myName,ink,18));labels.addView(text(client.host,soft,14));fill(profile,labels);add(list,profile,3);
+    void accountSettings(){
+        LinearLayout list=sheet(Lang.en?"Account":"حساب کاربری");
         option(list,"user",myHandle.isEmpty()?Lang.t(127):Lang.t(133)+isolated(tag(me)),this::editHandle);
-        option(list,"user",Lang.t(134),()->{
+        option(list,"profile_edit",Lang.t(134),()->{
             EditText field=input(Lang.t(135));field.setText(myName);field.setSelection(field.length());
             prompt(new AlertDialog.Builder(this).setTitle(Lang.t(136)).setView(field)
                 .setNegativeButton(Lang.t(3),null).setPositiveButton(Lang.t(23),(d,w)->{
@@ -710,7 +821,11 @@ public class Main extends MediaKit {
                         return ()->{myName=saved;notice(Lang.t(138),false);settings();};});
                 }));
         });
-        section(list,Lang.t(139));
+        TextView id=text(contactId(me),soft,14);id.setTextIsSelectable(true);pad(id,16,6);add(list,id,6);
+        add(list,center(client.host,soft,14),0);
+    }
+    void chatSettings(){
+        LinearLayout list=sheet(Lang.t(139));
         LinearLayout mode=box(true);int choice=client.prefs.getBoolean("autoDark",false)?2:night?1:0;
         String[] names={Lang.t(140),Lang.t(141),Lang.t(142)};
         for(int i=0;i<3;i++){int index=i;TextView v=center(names[i],i==choice?W:soft,15);
@@ -725,12 +840,54 @@ public class Main extends MediaKit {
         });
         preference(list,Lang.t(144),"pattern",true);
         preference(list,Lang.t(145),scope+"/previews",true);
-        section(list,Lang.t(146));
-        option(list,"lock",Lang.t(131),this::devices);
-        option(list,"bell",client.prefs.getBoolean("alerts",false)?Lang.t(147):Lang.t(148),this::toggleAlerts);
-        section(list,Lang.t(149));
-        preference(list,Lang.t(150),scope+"/receipts",true);
-        preference(list,Lang.t(151),scope+"/storyReceipts",true);
+
+    }
+    void setting(LinearLayout list,IconBackgroundColors color,int icon,String title,String description,Runnable click){
+        SettingCell cell=new SettingCell(this,this);
+        cell.set(color.top,color.bottom,icon,title,description,null);
+        cell.setTag((title+" "+description).toLowerCase(Locale.ROOT));
+        action(cell,click);list.addView(cell,-1,-2);
+    }
+    void settings(){
+        LinearLayout list=panelPage(4,Lang.t(97));
+        head.addView(icon("search",Lang.t(98),ink,()->{
+            FragmentSearchField f=new FragmentSearchField(this,Lang.en?"Search Settings":"جست‌وجو در تنظیمات");
+            root.addView(f,root.indexOfChild(stage),new LinearLayout.LayoutParams(-1,d(42)));
+            watch(f.editText,q->{for(int i=0;i<list.getChildCount();i++){
+                View v=list.getChildAt(i);
+                v.setVisibility(String.valueOf(v.getTag()).contains(q.trim().toLowerCase(Locale.ROOT))?View.VISIBLE:View.GONE);
+            }});
+            head.getChildAt(1).setVisibility(View.GONE);focus(f.editText);
+        }),1);
+        boolean en=Lang.en;
+        setting(list,IconBackgroundColors.BLUE,R.drawable.settings_account,en?"Account":"حساب کاربری",en?"Name, Username, Server":"نام، آیدی، سرور",this::accountSettings);
+        setting(list,IconBackgroundColors.ORANGE,R.drawable.settings_chat,en?"Chat Settings":"تنظیمات گفتگو",en?"Wallpaper, Night Mode, Text Size":"پس‌زمینه، حالت شب، اندازهٔ متن",this::chatSettings);
+        setting(list,IconBackgroundColors.GREEN,R.drawable.settings_privacy,en?"Privacy and Security":"حریم خصوصی و امنیت",en?"Read Receipts, Story Views":"رسید خواندن، بازدید استوری",()->{
+            LinearLayout privacy=sheet(Lang.t(149));preference(privacy,Lang.t(150),scope+"/receipts",true);
+            preference(privacy,Lang.t(151),scope+"/storyReceipts",true);
+        });
+        setting(list,IconBackgroundColors.RED,R.drawable.settings_sounds,en?"Notifications":"اعلان‌ها",en?"Messages, Calls, Background Service":"پیام‌ها، تماس‌ها، سرویس پس‌زمینه",()->{
+            LinearLayout alerts=sheet(en?"Notifications":"اعلان‌ها");
+            option(alerts,"bell",client.prefs.getBoolean("alerts",false)?Lang.t(147):Lang.t(148),this::toggleAlerts);
+        });
+        setting(list,IconBackgroundColors.BLUE_DEEP,R.drawable.settings_data,en?"Data and Storage":"داده‌ها و ذخیره‌سازی",en?"Media, Local Previews":"رسانه‌ها، پیش‌نمایش‌های محلی",()->{
+            LinearLayout data=sheet(en?"Data and Storage":"داده‌ها و ذخیره‌سازی");
+            add(data,center(en?"The server keeps media for up to 2 hours. Downloaded files stay on this phone.":"سرور رسانه‌ها را حداکثر دو ساعت نگه می‌دارد. فایل‌های دریافت‌شده روی این گوشی می‌مانند.",soft,15),3);
+            option(data,"trash",(en?"Clear thumbnail memory":"پاک کردن حافظهٔ موقت پیش‌نمایش‌ها")+" · "+bytes(pictures.size()),pictures::evictAll);
+        });
+        setting(list,IconBackgroundColors.BLUE_ALT,R.drawable.settings_folders,en?"Chat Folders":"پوشه‌های گفتگو",en?"Private, Groups, Channels, Archive":"شخصی، گروه‌ها، کانال‌ها، بایگانی",()->{
+            LinearLayout choices=sheet(en?"Chat Folders":"پوشه‌های گفتگو");
+            String[] icons={"user","group","channel","archive"};
+            for(int i=1;i<=4;i++){int index=i;option(choices,icons[i-1],Lang.t(99+i),()->{tab=index;home();});}
+        });
+        setting(list,IconBackgroundColors.CYAN,R.drawable.settings_devices,en?"Devices":"دستگاه‌ها",en?"Manage Connected Devices":"مدیریت دستگاه‌های متصل",this::devices);
+        setting(list,IconBackgroundColors.PURPLE,R.drawable.settings_language,en?"Language":"زبان",en?"English":"فارسی",()->{
+            LinearLayout choices=sheet(en?"Language":"زبان");
+            option(choices,"language","فارسی",()->{if(en)changeLanguage(true);});
+            option(choices,"language","English",()->{if(!en)changeLanguage(true);});
+        });
+        option(list,"phone",Lang.t(95),()->directoryPage(2));
+        if(master)option(list,"bot",Lang.t(88),()->go("bot"));
         option(list,"logout",Lang.t(153),this::signOut);
     }
     void signOut(){
@@ -738,30 +895,18 @@ public class Main extends MediaKit {
         task(()->{client.call("logout");client.prefs.edit().remove("session").commit();return ()->lock("");});
     }
     void menu(){
-        dismiss();hideKeys();
-        Dialog drawer=dialog=new Dialog(this,android.R.style.Theme_Material_Light_Dialog_NoActionBar);
-        Window win=drawer.getWindow();
-        win.setBackgroundDrawable(new ColorDrawable(paper));win.setGravity(Lang.en?Gravity.LEFT:Gravity.RIGHT);win.setDimAmount(.5f);
-        ScrollView viewport=new ScrollView(this);LinearLayout list=box(false);viewport.addView(list,-1,-2);
-        LinearLayout profile=box(false);profile.setBackground(gradient(bar,night?0xff243f59:0xff528fbc,0));pad(profile,18,24);
-        LinearLayout icons=box(true);icons.addView(avatar(me,myName,64),d(64),d(64));fill(icons,new View(this));
-        icons.addView(icon("theme",Lang.t(154),W,()->{
-            client.prefs.edit().putBoolean("dark",!night).putBoolean("autoDark",false).apply();
-            dismiss();colors(!night);home();
-        }));profile.addView(icons,-1,-2);add(profile,bold(myName,W,19),16);
-        TextView who=text(contactId(me),0xffe4f2ff,13);who.setTextDirection(View.TEXT_DIRECTION_LTR);who.setTextIsSelectable(true);
-        add(profile,who,4);add(profile,text(client.host,0xffd5ecff,13),4);list.addView(profile,-1,-2);
+        LinearLayout list=sheet(myName);
         option(list,"photo",Lang.t(130),this::storyMenu);
         option(list,"group",Lang.t(155),()->newRoom(false));option(list,"channel",Lang.t(156),()->newRoom(true));
-        option(list,"user",Lang.t(94),this::compose);
+        option(list,"user",Lang.t(94),()->navigate(1));option(list,"phone",Lang.t(95),()->navigate(2));
         option(list,"saved",Lang.t(87),()->go(me));
         option(list,"archive",Lang.t(103),()->{tab=4;home();});
         if(master)option(list,"bot",Lang.t(88),()->go("bot"));
+        option(list,"theme",Lang.t(154),()->{
+            client.prefs.edit().putBoolean("dark",!night).putBoolean("autoDark",false).apply();
+            colors(!night);navigate(nav);
+        });
         option(list,"settings",Lang.t(97),this::settings);
-        option(list,"logout",Lang.t(153),this::signOut);
-        drawer.setContentView(viewport);drawer.show();
-        win.setLayout(Math.min(d(330),(int)(getResources().getDisplayMetrics().widthPixels*.86)),-1);
-        viewport.setTranslationX(d(Lang.en?-120:120));viewport.animate().translationX(0).setDuration(210);
     }
     List<JSONObject> feed=new ArrayList<>();
     final int[][] gradients={{0xff006d85,0xff38aa91},{0xff5d48ab,0xffcf6591},{0xffaf3945,0xffef9953},{0xff1d283c,0xff406785}};
@@ -1046,14 +1191,15 @@ public class Main extends MediaKit {
         if(composer!=null&&composer.length()>0)draft=composer.getText().toString();
         page(name(p),subtitle(p),"back",()->go(""),avatar(face(p),name(p),40));
         action(head.getChildAt(2),this::details);
-        if(users.containsKey(p)&&trusted.contains(p)&&ban(p).isEmpty())head.addView(icon("phone",Lang.t(218),accent,()->{
+        if(users.containsKey(p)&&trusted.contains(p)&&ban(p).isEmpty())head.addView(icon("phone",Lang.t(218),ink,()->{
             LinearLayout options=sheet(Lang.t(219)+name(p));
             option(options,"phone",Lang.t(117),()->calls.begin(p,false));
             option(options,"video",Lang.t(118),()->calls.begin(p,true));
             add(options,center(Lang.t(220),soft,13),4);
         }));
-        head.addView(icon("search",Lang.t(221),accent,()->searchBox(true)));
-        head.addView(icon("more",Lang.t(222),accent,this::details));
+        head.addView(icon("search",Lang.t(221),ink,()->searchBox(true)));
+        head.addView(icon("more",Lang.t(222),ink,this::details));
+        head.setBackgroundColor(night?0xff213344:0xfff4f9ef);
         if(client.prefs.getBoolean("pattern",true))wallpaper(stage);else stage.setBackgroundColor(bg);
         if(!ban(p).isEmpty()){
             TextView banned=center(explain(ban(p)),W,14);banned.setBackgroundColor(RED);root.addView(banned,1,new LinearLayout.LayoutParams(-1,-2));
@@ -1074,7 +1220,7 @@ public class Main extends MediaKit {
         quoteLabel=text("",nightInk,14);pad(quoteLabel,14,7);quoteLabel.setMaxLines(2);fill(replyBar,quoteLabel);
         replyBar.addView(icon("close",Lang.t(226),soft,()->{if(!edited.isEmpty())composer.setText("");clearQuote();}));
         root.addView(replyBar,-1,-2);showQuote();
-        LinearLayout send=box(true);pad(send,4,3);send.setBackground(shape(paper,28));
+        LinearLayout send=box(true);pad(send,1,0);send.setBackground(shape(paper,26));send.setElevation(d(1));
         send.addView(icon("smile",Lang.t(227),soft,this::stickers));
         EditText e=composer=input(Lang.t(115));e.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_MULTI_LINE|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         e.setSingleLine(false);e.setMaxLines(5);e.setTextDirection(textDir());
@@ -1085,14 +1231,24 @@ public class Main extends MediaKit {
             if(posting){notice(Lang.t(229),false);return;}
             if(e.getText().toString().trim().isEmpty())voice();else publish(e.getText().toString().trim(),null,false);
         });
-        sendButton.setBackground(shape(0xff2698dc,24));pad(sendButton,10,10);send.addView(sendButton,d(44),d(44));
+        sendButton.setBackground(shape(accent,24));pad(sendButton,10,10);
+        LinearLayout inputRow=box(true);inputRow.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);send.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
+        inputRow.setGravity(Gravity.BOTTOM);pad(inputRow,6,6);
+        LinearLayout.LayoutParams messageBox=new LinearLayout.LayoutParams(0,-2,1);messageBox.rightMargin=d(6);
+        inputRow.addView(send,messageBox);inputRow.addView(sendButton,d(48),d(48));
         watch(e,s->{
             boolean empty=s.trim().isEmpty();
-            sendButton.setImageDrawable(symbol(empty?"mic":edited.isEmpty()?"send":"check",W));
+            String state=empty?"mic":edited.isEmpty()?"send":"check";
+            if(!state.equals(sendButton.getTag())){
+                sendButton.setTag(state);sendButton.setImageDrawable(symbol(state,W));
+                sendButton.setScaleX(.78f);sendButton.setScaleY(.78f);
+                sendButton.animate().scaleX(1).scaleY(1).setDuration(220).setInterpolator(CubicBezierInterpolator.EASE_OUT_BACK);
+            }
             sendButton.setContentDescription(empty?Lang.t(228):Lang.t(82));
         });
-        e.setText(draft);e.setSelection(e.length());FrameLayout dockInput=new FrameLayout(this);dockInput.setBackgroundColor(night?0xff1e314b:0xffe2eac8);
-        place(dockInput,send,-1,-2,Gravity.CENTER,6);root.addView(dockInput,-1,-2);
+        e.setText(draft);e.setSelection(e.length());
+        inputRow.setBackgroundColor(night?0xff1e314b:0xffe8e5ae);
+        root.addView(inputRow,-1,-2);
         palette=box(false);palette.setVisibility(View.GONE);root.addView(palette,-1,d(235));
     }
     void showQuote(){
@@ -1133,7 +1289,14 @@ public class Main extends MediaKit {
                 if(!p.equals(peer))return;
                 LinearLayout list=sheet(Lang.t(240));
                 if(files.isEmpty())add(list,center(Lang.t(241),soft,15),12);
-                for(JSONObject m:files)option(list,"file",m.optString("text")+" • "+bytes(m.optInt("size")),()->openFile(m));
+                LinearLayout grid=null;
+                for(JSONObject m:files){
+                    if(m.optString("mime").startsWith("image/")||m.optString("mime").startsWith("video/")){
+                        if(grid==null||grid.getChildCount()==3){grid=box(true);list.addView(grid,-1,d(112));}
+                        FrameLayout tile=previewTile(m);action(tile,()->openFile(m));
+                        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-1,1);lp.setMargins(d(1),d(1),d(1),d(1));grid.addView(tile,lp);
+                    }else{grid=null;option(list,"file",m.optString("text")+" • "+bytes(m.optInt("size")),()->openFile(m));}
+                }
             };
         });
     }
@@ -1249,13 +1412,16 @@ public class Main extends MediaKit {
         int width=Math.min(d(365),(int)(getResources().getDisplayMetrics().widthPixels*.76));
         LinearLayout line=box(true);line.setGravity(mine?Gravity.RIGHT:Gravity.LEFT);
         LinearLayout card=box(false);pad(card,10,6);
-        card.setBackground(new MessageDrawable(mine,mine?outgoing:paper));
+        if(!sticker)card.setBackground(new MessageDrawable(mine,mine?outgoing:paper));
         card.setPadding(d(mine?11:17),d(7),d(mine?17:11),d(6));
         if(!mine&&Client.room(p)){TextView author=bold(name(from),nightInk,13);author.setMaxWidth(width-d(24));card.addView(author,-2,-2);}
         if(m.has("forward"))card.addView(bold(Lang.t(258),accent,12),-2,-2);
         if(!m.optString("quote").isEmpty()){
             TextView reply=text(m.optString("quote"),nightInk,13);reply.setMaxLines(2);reply.setMaxWidth(width-d(25));
-            reply.setBackground(shape(0x1a2186bc,8));pad(reply,10,5);
+            GradientDrawable quoteBg=shape(mine?0x1d43a04d:0x1a2186bc,6);
+            LayerDrawable quoteFill=new LayerDrawable(new Drawable[]{shape(mine?0xff55a153:accent,6),quoteBg});
+            quoteFill.setLayerWidth(0,d(3));quoteFill.setLayerGravity(0,Gravity.START|Gravity.FILL_VERTICAL);
+            reply.setBackground(quoteFill);reply.setTextColor(mine&&!night?0xff36824a:nightInk);pad(reply,10,5);
             reply.setOnClickListener(v->{
                 View target=rows.findViewWithTag(m.optString("reply"));
                 if(target!=null){scroll.smoothScrollTo(0,Math.max(0,target.getTop()-d(50)));target.setAlpha(.4f);target.animate().alpha(1).setDuration(500);}
@@ -1264,17 +1430,18 @@ public class Main extends MediaKit {
         }
         if(file){
             String mime=m.optString("mime");
-            if(mime.startsWith("image/")){
-                ImageView thumb=new ImageView(this);thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
-                thumb.setBackground(shape(panel,12));thumb.setClipToOutline(true);thumb.setImageDrawable(symbol("photo",soft));
-                card.addView(thumb,width-d(25),d(180));thumbnail(thumb,m);
-            }
+            if(mime.startsWith("image/")||mime.startsWith("video/")){
+                pad(card,4,4);
+                card.setPadding(d(mine?4:10),d(4),d(mine?10:4),d(3));
+                card.addView(previewTile(m),width-d(14),d(212));
+            }else{
             LinearLayout info=box(true);
             ImageView play=icon(mime.startsWith("audio/")||mime.startsWith("video/")?"play":"file",Lang.t(260),W,null);
             play.setBackground(shape(0xff399bd7,24));info.addView(play,d(42),d(42));
             LinearLayout labels=box(false);pad(labels,8,4);TextView label=bold(preview(m),ink,15);
             single(label);labels.addView(label,-1,-2);labels.addView(text(bytes(m.optInt("size")),soft,13));fill(info,labels);
             card.addView(info,width-d(25),-2);
+            }
         }else{
             TextView value=text(m.optString("text"),ink,sticker?68:client.prefs.getInt("font",17));value.setMaxWidth(width-d(22));
             value.setLineSpacing(0,1.08f);card.addView(value,-2,-2);
@@ -1290,7 +1457,9 @@ public class Main extends MediaKit {
         String meta=(m.optBoolean("edited")?Lang.t(261):"")+new SimpleDateFormat("HH:mm",Locale.US).format(new Date(m.optLong("at")))+
                 (mine&&!p.equals(me)?m.optBoolean("seen")?"  ✓✓":"  ✓":"");
         TextView stamp=text(meta,mine&&!night?0xff4a8857:soft,11);stamp.setTextDirection(View.TEXT_DIRECTION_LTR);
-        LinearLayout.LayoutParams stampLP=new LinearLayout.LayoutParams(-2,-2);stampLP.gravity=Gravity.LEFT;card.addView(stamp,stampLP);
+        if(sticker){stamp.setTextColor(W);stamp.setBackground(shape(0x66406070,12));pad(stamp,6,1);}
+        LinearLayout.LayoutParams stampLP=new LinearLayout.LayoutParams(-2,-2);stampLP.gravity=Gravity.RIGHT;
+        stampLP.rightMargin=d(file?7:0);card.addView(stamp,stampLP);
         card.setOnClickListener(v->{if(file)openFile(m);else actions(m);});
         card.setOnLongClickListener(v->{actions(m);return true;});
         card.setOnTouchListener(new View.OnTouchListener(){
@@ -1315,18 +1484,46 @@ public class Main extends MediaKit {
         });
         line.setTag(mid);line.addView(card,-2,-2);add(rows,line,4);
     }
-    void thumbnail(ImageView view,JSONObject m){
-        String mid=m.optString("id"),p=peer;int g=generation;
-        Drawable cached=pictures.get(mid);if(cached!=null){view.setImageDrawable(cached);return;}
-        if(m.optInt("size")>6000000)return;
-        worker.execute(()->{
-            if(generation!=g||!view.isAttachedToWindow())return;
-            try{
-                byte[] data=client.attachment(p,mid);
-                Drawable thumb=decode(data,460);
-                ui.post(()->{if(g==generation){pictures.put(mid,thumb);view.setImageDrawable(thumb);}});
-            }catch(Exception ignored){}
+    FrameLayout previewTile(JSONObject m){
+        FrameLayout tile=new FrameLayout(this);tile.setBackground(shape(panel,14));tile.setClipToOutline(true);
+        ImageView v=new ImageView(this);v.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        v.setContentDescription(m.optString("text"));v.setTag("inline:"+m.optString("id"));tile.addView(v,-1,-1);
+        boolean video=m.optString("mime").startsWith("video/");
+        ProgressBar spinner=new ProgressBar(this);place(tile,spinner,d(36),d(36),Gravity.CENTER,0);
+        ImageView retry=icon("download",Lang.en?"Retry preview":"تلاش دوباره برای پیش‌نمایش",W,null);
+        pad(retry,9,9);retry.setBackground(shape(0x88313a44,24));retry.setVisibility(View.GONE);
+        place(tile,retry,d(46),d(46),Gravity.CENTER,0);
+        if(video){
+            ImageView glyph=icon("play",Lang.t(260),W,null);glyph.setBackground(shape(0x88000000,26));
+            place(tile,glyph,d(48),d(48),Gravity.CENTER,0);
+        }
+        String p=peer,mid=m.optString("id"),key=p+"/"+mid;int g=generation;
+        Runnable load=()->{
+            retry.setVisibility(View.GONE);spinner.setVisibility(View.VISIBLE);
+            Bitmap cached=pictures.get(key);
+            if(cached!=null){v.setImageBitmap(cached);spinner.setVisibility(View.GONE);return;}
+            if(worker.isShutdown())return;
+            worker.execute(()->{
+                if(generation!=g)return;
+                try{
+                    byte[] data=client.attachment(p,mid);
+                    Bitmap thumb;
+                    try{thumb=inlineBitmap(data,video);}finally{Arrays.fill(data,(byte)0);}
+                    ui.post(()->{
+                        if(g!=generation||!p.equals(peer))return;
+                        pictures.put(key,thumb);v.setImageBitmap(thumb);spinner.setVisibility(View.GONE);
+                    });
+                }catch(Exception ignored){
+                    ui.post(()->{if(g==generation){spinner.setVisibility(View.GONE);retry.setVisibility(View.VISIBLE);}});
+                }
+            });
+        };
+        action(retry,load);
+        tile.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener(){
+            public void onViewAttachedToWindow(View view){view.removeOnAttachStateChangeListener(this);load.run();}
+            public void onViewDetachedFromWindow(View view){}
         });
+        return tile;
     }
     void respond(JSONObject m){
         if(composer==null)return;

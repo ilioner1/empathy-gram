@@ -49,6 +49,10 @@ abstract class MediaKit extends Design {
         }
         name=name.replaceAll("[\\p{Cntrl}\\p{Cf}/\\\\]","_");
         if(name.length()>140)name=name.substring(0,140);
+        if(mime==null||mime.equals("application/octet-stream")){
+            String ext=name.substring(name.lastIndexOf('.')+1).toLowerCase(Locale.ROOT);
+            mime=android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext);
+        }
         return new Media(name,mime==null?"application/octet-stream":mime,Client.limited(resolver.openInputStream(uri),Client.MAX));
     }
     abstract void sendMedia(Media m);
@@ -112,6 +116,29 @@ abstract class MediaKit extends Design {
         }
         if(send&&result!=null)sendMedia(new Media("voice.m4a","audio/mp4",result));
         else if(send)notice(Lang.t(298),true);
+    }
+    static Bitmap inlineBitmap(byte[] data,boolean video)throws Exception{
+        if(!video){
+            return ImageDecoder.decodeBitmap(ImageDecoder.createSource(java.nio.ByteBuffer.wrap(data)),(dec,info,src)->{
+                int w=info.getSize().getWidth(),h=info.getSize().getHeight();
+                double scale=Math.min(1,720d/Math.max(w,h));
+                dec.setTargetSize(Math.max(1,(int)(w*scale)),Math.max(1,(int)(h*scale)));
+                dec.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
+            });
+        }
+        try(MediaMetadataRetriever videoReader=new MediaMetadataRetriever()){
+            videoReader.setDataSource(new MediaDataSource(){
+                public long getSize(){return data.length;}
+                public int readAt(long pos,byte[] buf,int off,int size){
+                    if(pos<0||pos>=data.length)return -1;
+                    int n=Math.min(size,data.length-(int)pos);System.arraycopy(data,(int)pos,buf,off,n);return n;
+                }
+                public void close(){}
+            });
+            Bitmap b=videoReader.getScaledFrameAtTime(0,MediaMetadataRetriever.OPTION_CLOSEST_SYNC,640,640);
+            if(b==null)throw new IOException();
+            return b;
+        }
     }
     static Drawable decode(byte[] b,int cap)throws IOException{
         ImageDecoder.Source src=ImageDecoder.createSource(java.nio.ByteBuffer.wrap(b));
