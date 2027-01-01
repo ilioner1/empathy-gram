@@ -96,6 +96,13 @@ public class PhoneTest {
     @Test public void phone()throws Exception{
         ActivityController<Main> c=Robolectric.buildActivity(Main.class).setup();a=c.get();
         assertFalse(a.open);frame("login");
+        EditText login=a.root.findViewWithTag("loginUser"),password=a.root.findViewWithTag("password");
+        login.setText("test-login");password.setText("temporary");
+        c.pause().stop().restart().start().resume();
+        assertSame(login,a.root.findViewWithTag("loginUser"));assertEquals("temporary",password.getText().toString());
+        a.changeLanguage(false);assertTrue(Lang.en);assertEquals("Login name",((EditText)a.root.findViewWithTag("loginUser")).getHint().toString());
+        assertEquals("test-login",((EditText)a.root.findViewWithTag("loginUser")).getText().toString());
+        a.changeLanguage(false);assertFalse(Lang.en);
         a.me=A;a.myName="علی";a.master=true;a.scope="test";a.client.host="chat.example.org";
         a.client.me=A;a.client.scope="test";a.client.initTables(SQLiteDatabase.create(null));
         Field key=Client.class.getDeclaredField("storage");key.setAccessible(true);key.set(a.client,Box.rand(32));
@@ -113,7 +120,12 @@ public class PhoneTest {
         }
         a.feed=a.client.stories.feed();
         assertEquals(4,a.feed.size());
-        a.home();assertTrue(a.rows.getChildCount()>8);frame("dialogs");
+        a.myHandle="ali_gram";a.users.get(B).put("handle","sara_91");
+        a.home();assertTrue(a.adapter.getItemCount()>7);frame("dialogs");
+        a.filter="@SARA_91";a.fillHome();assertEquals(Collections.singletonList(B),a.adapter.keys);a.filter="";
+        a.profilePage();frame("profile");
+        Lang.change(a);a.home();frame("english");assertEquals(View.LAYOUT_DIRECTION_LTR,a.root.getLayoutDirection());
+        Lang.change(a);a.home();
         a.settings();frame("settings");a.dismiss();
         a.newRoom(false);
         View picker=a.dialog.findViewById(android.R.id.content);

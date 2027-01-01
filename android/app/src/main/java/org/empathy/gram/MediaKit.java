@@ -69,7 +69,7 @@ abstract class MediaKit extends Design {
             recorder.setAudioEncodingBitRate(64000);
             recorder.setOutputFile(recording.getFD());
             recorder.prepare();recorder.start();started=SystemClock.elapsedRealtime();
-            LinearLayout list=sheet("ضبط پیام صوتی");
+            LinearLayout list=sheet(Lang.t(228));
             TextView duration=center("●  0:00",RED,20);list.addView(duration,-1,-2);
             final float[] bars=new float[40];
             View wave=new View(this){
@@ -84,18 +84,18 @@ abstract class MediaKit extends Design {
             };
             list.addView(wave,-1,d(86));
             dialog.setOnDismissListener(x->endVoice(false));
-            list.addView(button("ارسال صدا",()->{endVoice(true);dismiss();}),-1,-2);
-            option(list,"trash","لغو ضبط",()->endVoice(false));
+            list.addView(button(Lang.t(294),()->{endVoice(true);dismiss();}),-1,-2);
+            option(list,"trash",Lang.t(295),()->endVoice(false));
             meter=new Runnable(){public void run(){
                 if(recorder==null)return;
                 long t=SystemClock.elapsedRealtime()-started;
                 duration.setText("●  "+clock(t));System.arraycopy(bars,1,bars,0,bars.length-1);
                 try{bars[39]=d(34)*(float)Math.sqrt(recorder.getMaxAmplitude()/32768f);}catch(Exception ignored){}
                 wave.invalidate();
-                if(t>900000){endVoice(false);dismiss();notice("زمان ضبط به پایان رسید",true);}
+                if(t>900000){endVoice(false);dismiss();notice(Lang.t(296),true);}
                 else ui.postDelayed(this,90);
             }};ui.post(meter);
-        }catch(Exception e){endVoice(false);notice("میکروفون در دسترس نیست",true);}
+        }catch(Exception e){endVoice(false);notice(Lang.t(297),true);}
     }
     void endVoice(boolean send){
         if(meter!=null)ui.removeCallbacks(meter);
@@ -111,7 +111,7 @@ abstract class MediaKit extends Design {
             if(recording!=null)try{recording.close();}catch(Exception ignored){}recording=null;
         }
         if(send&&result!=null)sendMedia(new Media("voice.m4a","audio/mp4",result));
-        else if(send)notice("ضبط خیلی کوتاه بود",true);
+        else if(send)notice(Lang.t(298),true);
     }
     static Drawable decode(byte[] b,int cap)throws IOException{
         ImageDecoder.Source src=ImageDecoder.createSource(java.nio.ByteBuffer.wrap(b));
@@ -128,7 +128,7 @@ abstract class MediaKit extends Design {
         screen.addView(view,-1,-1);
         if(image instanceof AnimatedImageDrawable)((AnimatedImageDrawable)image).start();
         view.setOnClickListener(v->{float scale=view.getScaleX()>1?1f:2.2f;view.animate().scaleX(scale).scaleY(scale).setDuration(180);});
-        place(screen,icon("close","بستن",W,this::dismiss),d(50),d(50),Gravity.TOP|Gravity.LEFT,12);
+        place(screen,icon("close",Lang.t(126),W,this::dismiss),d(50),d(50),Gravity.TOP|Gravity.LEFT,12);
         place(screen,center(name,W,14),-1,-2,Gravity.BOTTOM,8);dlg.setContentView(screen);dlg.show();
     }
     void endPlayer(){if(player!=null){player.release();player=null;}}
@@ -161,10 +161,10 @@ abstract class MediaKit extends Design {
             }
             LinearLayout controls=box(true);SeekBar seek=new SeekBar(this);
             TextView time=center("…",soft,13);
-            ImageView toggle=icon("play","پخش یا مکث",accent,null);
+            ImageView toggle=icon("play",Lang.t(299),accent,null);
             controls.addView(toggle);fill(controls,seek);controls.addView(time);list.addView(controls,-1,-2);
             seek.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
-            mp.setOnErrorListener((m,a,b)->{dismiss();notice("پخش این فرمت ممکن نیست",true);return true;});
+            mp.setOnErrorListener((m,a,b)->{dismiss();notice(Lang.t(300),true);return true;});
             mp.setOnCompletionListener(m->toggle.setImageDrawable(symbol("play",accent)));
             mp.setOnPreparedListener(m->{
                 if(m!=player)return;
@@ -180,6 +180,6 @@ abstract class MediaKit extends Design {
                     ui.postDelayed(this,400);
                 }}});
             });mp.prepareAsync();
-        }catch(Exception e){dismiss();endPlayer();notice("قابل پخش نیست",true);}
+        }catch(Exception e){dismiss();endPlayer();notice(Lang.t(301),true);}
     }
 }

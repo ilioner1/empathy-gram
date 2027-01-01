@@ -9,3 +9,12 @@ This version incorporates work from [Telegram for Android](https://github.com/Te
 - The Empathy Gram launcher icon and its messaging service are independent. This app does not use Telegram's network.
 
 The source for this build, including the modified classes and build scripts, is distributed with the corresponding release tag.
+
+## Android 0.5
+Ported on 2027-01-01 from the same GPL source revision listed above.
+
+- org/telegram/ui/MainTabsLayout.java supplies the tab measurement, width interpolation, selector drawing and spring animation. The layout now uses Android ViewGroup in place of Telegram's animation framework.
+- Components/glass/GlassTabView.java supplies label measurement and icon sizing. The Lottie runtime and local profile replace Telegram-specific image and account classes.
+- ActionBar/MessageDrawable.java supplies the message bubble path. Components/Switch.java is adapted as TelegramSwitch with local colors and Android ripple.
+- res/raw/tab_chats.json, tab_settings.json, tab_contacts.json and tab_calls.json are the original Telegram resources.
+- Lottie Android by Airbnb and AndroidX libraries are distributed under Apache-2.0. The backend, conversation data binding, key storage, sign-in, and resource translations are maintained by this project.

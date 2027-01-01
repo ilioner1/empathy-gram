@@ -33,13 +33,13 @@ public final class Alerts extends Service {
             .setVisibility(Notification.VISIBILITY_SECRET).setAutoCancel(true);
     }
     @Override public void onCreate(){
-        super.onCreate();manager=getSystemService(NotificationManager.class);
-        manager.createNotificationChannel(new NotificationChannel(RUN,"اتصال پس‌زمینه",NotificationManager.IMPORTANCE_LOW));
-        manager.createNotificationChannel(new NotificationChannel(MSG,"پیام تازه",NotificationManager.IMPORTANCE_DEFAULT));
-        manager.createNotificationChannel(new NotificationChannel(RING,"تماس ورودی",NotificationManager.IMPORTANCE_HIGH));
+        super.onCreate();Lang.init(this);manager=getSystemService(NotificationManager.class);
+        manager.createNotificationChannel(new NotificationChannel(RUN,Lang.t(305),NotificationManager.IMPORTANCE_LOW));
+        manager.createNotificationChannel(new NotificationChannel(MSG,Lang.t(306),NotificationManager.IMPORTANCE_DEFAULT));
+        manager.createNotificationChannel(new NotificationChannel(RING,Lang.t(307),NotificationManager.IMPORTANCE_HIGH));
         PendingIntent stop=PendingIntent.getService(this,1,new Intent(this,Alerts.class).setAction("STOP"),PendingIntent.FLAG_IMMUTABLE);
-        startForeground(SERVICE,build(RUN,"Empathy Gram","بررسی پیام و تماس در پس‌زمینه").setOngoing(true).setAutoCancel(false)
-            .addAction(android.R.drawable.ic_delete,"توقف",stop).build());
+        startForeground(SERVICE,build(RUN,"Empathy Gram",Lang.t(308)).setOngoing(true).setAutoCancel(false)
+            .addAction(android.R.drawable.ic_delete,Lang.t(309),stop).build());
         loop.scheduleWithFixedDelay(this::poll,1,7,TimeUnit.SECONDS);
     }
     @Override public int onStartCommand(Intent i,int flags,int id){
@@ -63,7 +63,7 @@ public final class Alerts extends Service {
             if(event.isEmpty()){last="";clear(this);return;}
             if(event.equals(last))return;
             last=event;boolean call=response.optBoolean("call");
-            Notification.Builder note=build(call?RING:MSG,"Empathy Gram",call?"رویداد تماس • برای بررسی برنامه را باز کن":"پیام تازه داری");
+            Notification.Builder note=build(call?RING:MSG,"Empathy Gram",call?Lang.t(310):Lang.t(311));
             if(call)note.setTimeoutAfter(45000);
             manager.notify(call?PHONE:NEW,note.build());
         }catch(Exception ignored){}finally{if(http!=null)http.disconnect();}

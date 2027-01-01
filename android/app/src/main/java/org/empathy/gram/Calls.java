@@ -35,7 +35,7 @@ class Calls {
         a.worker.execute(()->{
             if(gen!=a.generation)return;
             try{a.client.push(to,"rtc",obj("from",a.me,"origin",instance,"recipient",recipient,"sid",sid,"type",type,"video",v,"sdp",sdp,"at",System.currentTimeMillis()));}
-            catch(Exception e){onUi(sid,()->finish(false,"خطا در برقراری تماس"));}
+            catch(Exception e){onUi(sid,()->finish(false,Lang.t(274)));}
         });
     }
     void begin(String person,boolean withVideo){
@@ -48,7 +48,7 @@ class Calls {
         String origin=msg.optString("origin"),recipient=msg.optString("recipient");
         if(!Client.valid(origin))return;
         if(!recipient.isEmpty()&&!instance.equals(recipient)){
-            if("picked".equals(type)&&sid.equals(id)&&person.equals(peer)&&answering&&origin.equals(remoteInstance))finish(false,"روی گوشی دیگر پاسخ داده شد");
+            if("picked".equals(type)&&sid.equals(id)&&person.equals(peer)&&answering&&origin.equals(remoteInstance))finish(false,Lang.t(275));
             return;
         }
         long age=System.currentTimeMillis()-msg.optLong("at");
@@ -59,7 +59,7 @@ class Calls {
             startClock();show(true);
         }else if(sid.equals(id)&&person.equals(peer)){
             if(!remoteInstance.isEmpty()&&!origin.equals(remoteInstance))return;
-            if(type.equals("end"))finish(false,"تماس پایان یافت");
+            if(type.equals("end"))finish(false,Lang.t(276));
             else if(type.equals("answer")&&!answering&&pc!=null&&pc.getRemoteDescription()==null&&!sdp.isEmpty()){
                 remoteInstance=origin;tell("picked","");
                 pc.setRemoteDescription(new Step(sid),new SessionDescription(SessionDescription.Type.ANSWER,sdp));
@@ -69,7 +69,7 @@ class Calls {
     void startClock(){
         connected=localSent=muted=false;
         String sid=id;
-        a.ui.postDelayed(()->{if(sid.equals(id)&&!connected)finish(true,"پاسخی دریافت نشد");},75000);
+        a.ui.postDelayed(()->{if(sid.equals(id)&&!connected)finish(true,Lang.t(277));},75000);
     }
     void permit(){
         List<String> needed=new ArrayList<>();
@@ -81,7 +81,7 @@ class Calls {
     void granted(){
         if(!busy())return;
         if(a.checkSelfPermission("android.permission.RECORD_AUDIO")!=0||video&&a.checkSelfPermission("android.permission.CAMERA")!=0){
-            finish(true,"مجوز لازم برای تماس داده نشد");return;
+            finish(true,Lang.t(278));return;
         }
         connect();
     }
@@ -93,7 +93,7 @@ class Calls {
         root.setGravity(Gravity.CENTER_HORIZONTAL);
         root.addView(a.avatar(peer,a.name(peer),72),a.d(72),a.d(72));
         a.add(root,a.center(a.name(peer),Color.WHITE,24),6);
-        status=a.center(ringing?(video?"تماس تصویری ورودی":"تماس صوتی ورودی"):"در حال برقراری تماس…",0xffc7e9ef,16);
+        status=a.center(ringing?(video?Lang.t(279):Lang.t(280)):Lang.t(281),0xffc7e9ef,16);
         a.add(root,status,0);FrameLayout stage=new FrameLayout(a);a.tall(root,stage);
         if(!ringing&&video){
             remote=new SurfaceViewRenderer(a);remote.init(egl.getEglBaseContext(),null);stage.addView(remote,-1,-1);
@@ -103,22 +103,22 @@ class Calls {
         }
         LinearLayout controls=a.box(true);
         if(ringing){
-            TextView answer=a.button("پاسخ",this::permit);answer.setBackground(a.shape(0xff239c74,24));a.fill(controls,answer);
+            TextView answer=a.button(Lang.t(262),this::permit);answer.setBackground(a.shape(0xff239c74,24));a.fill(controls,answer);
         }else{
-            TextView mute=a.center("بی‌صدا",Color.WHITE,14);a.action(mute,()->{
-                muted=!muted;if(audio!=null)audio.setEnabled(!muted);mute.setText(muted?"وصل میکروفون":"بی‌صدا");
+            TextView mute=a.center(Lang.t(282),Color.WHITE,14);a.action(mute,()->{
+                muted=!muted;if(audio!=null)audio.setEnabled(!muted);mute.setText(muted?Lang.t(283):Lang.t(282));
             });a.fill(controls,mute);
-            TextView output=a.center("بلندگو",Color.WHITE,14);a.action(output,()->{
-                sound.setSpeakerphoneOn(!sound.isSpeakerphoneOn());output.setText(sound.isSpeakerphoneOn()?"گوشی":"بلندگو");
+            TextView output=a.center(Lang.t(284),Color.WHITE,14);a.action(output,()->{
+                sound.setSpeakerphoneOn(!sound.isSpeakerphoneOn());output.setText(sound.isSpeakerphoneOn()?Lang.t(285):Lang.t(284));
             });a.fill(controls,output);
-            if(video)controls.addView(a.icon("camera","تعویض دوربین",Color.WHITE,()->{
+            if(video)controls.addView(a.icon("camera",Lang.t(286),Color.WHITE,()->{
                 if(capturer!=null)capturer.switchCamera(new CameraVideoCapturer.CameraSwitchHandler(){
                     public void onCameraSwitchDone(boolean isFront){a.ui.post(()->{front=isFront;if(local!=null)local.setMirror(front);});}
                     public void onCameraSwitchError(String why){}
                 });
             }));
         }
-        TextView end=a.button(ringing?"رد تماس":"پایان",()->finish(true,""));end.setBackground(a.shape(0xffde4056,24));a.fill(controls,end);
+        TextView end=a.button(ringing?Lang.t(287):Lang.t(288),()->finish(true,""));end.setBackground(a.shape(0xffde4056,24));a.fill(controls,end);
         a.add(root,controls,12);d.setContentView(root);d.setOnCancelListener(x->finish(true,""));d.show();
     }
     class Step implements SdpObserver {
@@ -126,14 +126,14 @@ class Calls {
         Step(String ref){sid=ref;}
         public void onCreateSuccess(SessionDescription result){onUi(sid,()->pc.setLocalDescription(new Step(sid),result));}
         public void onSetSuccess(){}
-        public void onCreateFailure(String why){onUi(sid,()->finish(true,"ساخت ارتباط ممکن نشد"));}
+        public void onCreateFailure(String why){onUi(sid,()->finish(true,Lang.t(289)));}
         public void onSetFailure(String why){onCreateFailure(why);}
     }
     void description(){
         if(localSent||pc==null)return;
         SessionDescription s=pc.getLocalDescription();if(s==null)return;
         localSent=true;tell(answering?"answer":"offer",s.description);
-        status.setText(answering?"اتصال…":"در انتظار پاسخ…");
+        status.setText(answering?Lang.t(290):Lang.t(291));
     }
     void tick(String sid){
         if(!sid.equals(id)||!connected)return;
@@ -187,7 +187,7 @@ class Calls {
                         switch(state){
                             case CONNECTED: case COMPLETED:
                                 if(!connected){connected=true;started=android.os.SystemClock.elapsedRealtime();tick(sid);}break;
-                            case FAILED:finish(true,"مسیر تماس برقرار نشد • تنظیم شبکه و TURN را بررسی کن");break;
+                            case FAILED:finish(true,Lang.t(292));break;
                             default:break;
                         }
                     });
@@ -219,7 +219,7 @@ class Calls {
                 },new SessionDescription(SessionDescription.Type.OFFER,offer));
             }else pc.createOffer(new Step(sid),new MediaConstraints());
             a.ui.postDelayed(()->{if(sid.equals(id)&&!localSent)description();},12000);
-        }catch(Exception|LinkageError problem){finish(true,"راه‌اندازی صدا یا تصویر ممکن نشد");}
+        }catch(Exception|LinkageError problem){finish(true,Lang.t(293));}
     }
     void finish(boolean send,String reason){
         if(!busy())return;

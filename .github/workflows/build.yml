@@ -117,7 +117,7 @@ jobs:
           adb install -g android/app/build/outputs/apk/debug/app-debug.apk
           adb install -g android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
           adb logcat -c
-          timeout 110 adb shell am instrument -w org.empathy.gram.preview401.test/org.empathy.gram.MediaCheck | tee /tmp/media-check || true
+          timeout 110 adb shell am instrument -w org.empathy.gram.preview050.test/org.empathy.gram.MediaCheck | tee /tmp/media-check || true
           if ! grep -q 'screenshot=visible' /tmp/media-check || ! grep -q 'ice=true audio=true video=true' /tmp/media-check; then
             adb logcat -d -t 8000 | grep -Ei 'AndroidRuntime|webrtc|empathy.gram|crash|MediaCheck|FATAL' | tail -280
             exit 1

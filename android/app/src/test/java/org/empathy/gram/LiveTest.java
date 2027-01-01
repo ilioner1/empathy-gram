@@ -22,6 +22,8 @@ public class LiveTest {
     // Loopback transport in the test source set only. No cleartext paths in the app.
     static class Phone extends Client{
         Phone(){super(RuntimeEnvironment.getApplication());}
+        static final javax.crypto.SecretKey fakeKey=new javax.crypto.spec.SecretKeySpec(Box.rand(32),"AES");
+        @Override javax.crypto.SecretKey deviceKey(){return fakeKey;}
         @Override JSONObject call(String op,Object... fields)throws Exception{
             JSONObject request=obj(fields).put("op",op);
             if(token!=null)request.put("token",token);
@@ -55,8 +57,11 @@ public class LiveTest {
             a.call("profile","nick","آزمایش");
             a.sync();b.sync();
             assertEquals("آزمایش",b.users.get(a.me).getString("nick"));
-            String print=a.fingerprint(b.me);assertEquals(print,b.fingerprint(a.me));
-            a.verify(b.me,print);b.verify(a.me,print);
+            assertTrue(a.trusted(b.me));assertTrue(b.trusted(a.me));
+            a.call("handle","handle","@Empathy_77");b.sync();
+            assertEquals("empathy_77",b.users.get(a.me).getString("handle"));
+            String pinned=b.pin(a.me);b.users.get(a.me).put("pub",Box.pub(Box.identity()));b.rememberFirstKeys();
+            assertFalse(b.trusted(a.me));assertEquals(pinned,b.pin(a.me));b.sync();assertTrue(b.trusted(a.me));
             String code=a.linkCode();Phone paired=new Phone();paired.scope=paired.me=a.me;
             JSONObject bundle=paired.redeem(new JSONObject(new String(Files.readAllBytes(Paths.get(path)),UTF_8)).getString("pass"),code);
             JSONObject root=new JSONObject(new String(Files.readAllBytes(Paths.get(path)),UTF_8));
@@ -66,7 +71,7 @@ public class LiveTest {
             Field localKey=Client.class.getDeclaredField("storage");localKey.setAccessible(true);localKey.set(paired,Box.rand(32));
             paired.initTables(SQLiteDatabase.create(null));paired.sync();
             assertEquals(2,a.call("devices").getJSONArray("list").length());
-            assertEquals(a.fingerprint(b.me),paired.fingerprint(b.me));
+            assertEquals(a.pin(b.me),paired.pin(b.me));
             a.publish(b.me,obj("text","پیام آزمایشی"),null);
             paired.sync();assertEquals("پیام آزمایشی",paired.messages(b.me,10,"").get(0).getString("text"));
             b.sync();assertEquals("پیام آزمایشی",b.messages(a.me,10,"").get(0).getString("text"));
@@ -95,6 +100,11 @@ public class LiveTest {
             assertTrue(a.stories.feed().isEmpty());
             assertNull(a.get("s:"+b.me,media.getString("id")));
             try{a.call("profile","nick"," ");fail();}catch(Client.Failure e){assertEquals("invalid",e.reason);}
+            JSONObject user=a.call("create","nick","Cold start");
+            Phone first=new Phone();first.open("chat.example.org",user.getString("user"),user.getString("pass"),"");
+            String prior=first.token;first.close();
+            Phone restored=new Phone();restored.open(restored.prefs.getString("host",""),restored.prefs.getString("me",""),null,null);
+            assertEquals(prior,restored.token);assertEquals("Cold start",restored.nick);restored.close();
         }finally{a.close();b.close();}
     }
 }

@@ -33,18 +33,21 @@ abstract class Design extends Activity {
     Bitmap wallpaper;
     final Map<String,String> glyphs=new HashMap<>();
     int d(float x){return Pixels.dp(x);}
+    int direction(){return Lang.en?View.LAYOUT_DIRECTION_LTR:View.LAYOUT_DIRECTION_RTL;}
+    int textDir(){return Lang.en?View.TEXT_DIRECTION_FIRST_STRONG_LTR:View.TEXT_DIRECTION_FIRST_STRONG_RTL;}
     void colors(boolean dark){
         night=dark;
-        ink=dark?0xfff2f6fc:0xff172532;soft=dark?0xff94abc1:0xff718596;
-        paper=dark?0xff202f3e:W;bg=dark?0xff14202e:0xfff2f5f8;
+        ink=dark?0xfff2f6fc:0xff11151b;soft=dark?0xff9caec0:0xff75808b;
+        paper=dark?0xff17212b:W;bg=dark?0xff0f1822:0xfff1f2f6;
         line=dark?0xff304454:0xffe7edf2;bar=dark?0xff1e3043:0xff477da6;
-        accent=dark?0xff6abaf2:0xff238fd5;outgoing=dark?0xff315e78:0xffdff9c9;
+        accent=dark?0xff6abaf2:0xff168acd;outgoing=dark?0xff315e78:0xffdff9c9;
         panel=dark?0xff2b4053:0xffeaf3fa;nightInk=dark?0xff9cd5fa:0xff367497;
-        getWindow().setStatusBarColor(bar);getWindow().setNavigationBarColor(paper);
-        getWindow().getDecorView().setSystemUiVisibility(dark?0:View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+        getWindow().setStatusBarColor(paper);getWindow().setNavigationBarColor(paper);
+        getWindow().getDecorView().setSystemUiVisibility(dark?0:View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR|View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
         initGlyphs();
     }
     void initGlyphs(){
+        glyphs.put("language","M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0 M2 12h20 M12 2q-9 10 0 20q9 -10 0 -20");
         glyphs.put("settings","M3 6H21 M3 12H21 M3 18H21 M8 3V9 M16 9V15 M7 15V21");
         glyphs.put("phone","M5 3h4l2 5 -3 2q2 4 6 6l2 -3 5 2v4q0 2 -3 2Q5 18 3 6q0 -3 2 -3Z");
         glyphs.put("video","M3 5H15V19H3Z M15 10L21 6V18L15 14Z");
@@ -75,7 +78,7 @@ abstract class Design extends Activity {
         glyphs.put("logout","M10 3H4V21H10 M9 12H21 M16 7l5 5 -5 5");
     }
     Drawable symbol(String id,int color){
-        if(id.equals("back")){BackDrawable back=new BackDrawable(false);back.setColor(color);back.setArrowRotation(180);return back;}
+        if(id.equals("back")){BackDrawable back=new BackDrawable(false);back.setColor(color);back.setArrowRotation(Lang.en?0:180);return back;}
         if(id.equals("menu")){MenuDrawable menu=new MenuDrawable();menu.setIconColor(color);menu.setRoundCap();return menu;}
         int resource=id.equals("send")?R.drawable.send_plane_24:id.equals("search")?R.drawable.outline_header_search:
             id.equals("saved")?R.drawable.outline_saved_24:id.equals("camera")?R.drawable.outline_attach_camera_24:0;
@@ -95,7 +98,7 @@ abstract class Design extends Activity {
     void pad(View v,int x,int y){v.setPadding(d(x),d(y),d(x),d(y));}
     LinearLayout box(boolean row){
         LinearLayout l=new LinearLayout(this);l.setOrientation(row?0:1);
-        l.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);l.setGravity(Gravity.CENTER_VERTICAL);return l;
+        l.setLayoutDirection(direction());l.setGravity(Gravity.CENTER_VERTICAL);return l;
     }
     GradientDrawable shape(int color,int radius){
         GradientDrawable g=new GradientDrawable();g.setColor(color);g.setCornerRadius(d(radius));return g;
@@ -114,7 +117,7 @@ abstract class Design extends Activity {
     }
     TextView text(String s,int color,int size){
         TextView v=new TextView(this);v.setText(s);v.setTextColor(color);v.setTextSize(size);
-        v.setTextDirection(View.TEXT_DIRECTION_FIRST_STRONG_RTL);v.setGravity(Gravity.CENTER_VERTICAL|Gravity.RIGHT);
+        v.setTextDirection(textDir());v.setGravity(Gravity.CENTER_VERTICAL|Gravity.START);
         return v;
     }
     TextView bold(String s,int color,int size){
@@ -126,7 +129,7 @@ abstract class Design extends Activity {
         b.setBackground(shape(0xff2699df,14));action(b,f);return b;
     }
     EditText input(String hint){
-        EditText e=new EditText(this);e.setHint(hint);e.setSingleLine();e.setTextSize(16);e.setTextColor(ink);
+        EditText e=new EditText(this);e.setLayoutDirection(direction());e.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);e.setTextDirection(textDir());e.setHint(hint);e.setSingleLine();e.setTextSize(16);e.setTextColor(ink);
         e.setHintTextColor(soft);e.setBackground(shape(bg,14));pad(e,14,13);
         e.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);e.setSaveEnabled(false);
         e.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);return e;
@@ -156,7 +159,7 @@ abstract class Design extends Activity {
             ImageView image=new ImageView(this);image.setImageDrawable(symbol(key,W));pad(image,size/4,size/4);v=image;
             if(key.equals("saved"))c=0xff299be2;
         }else{
-            String t=name.trim();if(t.isEmpty())t="؟";
+            String t=name.trim();if(t.isEmpty())t=Lang.t(29);
             TextView a=bold(t.substring(0,t.offsetByCodePoints(0,1)).toUpperCase(Locale.ROOT),W,size*2/5);
             a.setGravity(Gravity.CENTER);v=a;
         }
@@ -165,18 +168,18 @@ abstract class Design extends Activity {
     void page(String name,String detail,String lead,Runnable back,View avatar){
         hideKeys();
         root=box(false);root.setBackgroundColor(paper);
-        head=box(true);head.setBackgroundColor(bar);head.setElevation(d(2));pad(head,4,0);
-        if(lead!=null)head.addView(icon(lead,lead.equals("menu")?"منو":"بازگشت",W,back));
+        head=box(true);head.setBackgroundColor(paper);head.setElevation(d(.5f));pad(head,4,0);
+        if(lead!=null)head.addView(icon(lead,lead.equals("menu")?Lang.t(273):Lang.t(189),accent,back));
         if(avatar!=null)head.addView(avatar,d(40),d(40));
         LinearLayout labels=box(false);pad(labels,10,0);
-        title=bold(name,W,19);single(title);labels.addView(title,-1,-2);
-        sub=text(detail,0xffd1ebff,12);single(sub);sub.setVisibility(detail.isEmpty()?View.GONE:View.VISIBLE);labels.addView(sub,-1,-2);
+        title=bold(name,ink,20);single(title);labels.addView(title,-1,-2);
+        sub=text(detail,soft,13);single(sub);sub.setVisibility(detail.isEmpty()?View.GONE:View.VISIBLE);labels.addView(sub,-1,-2);
         fill(head,labels);root.addView(head,-1,d(58));
         banner=center("",W,14);banner.setVisibility(View.GONE);root.addView(banner,-1,-2);
         stage=new FrameLayout(this);tall(root,stage);
         root.setOnApplyWindowInsetsListener((v,w)->{v.setPadding(w.getSystemWindowInsetLeft(),w.getSystemWindowInsetTop(),w.getSystemWindowInsetRight(),w.getSystemWindowInsetBottom());return w;});
         setContentView(root);
-        stage.setTranslationX(d(-14));stage.setAlpha(.6f);
+        stage.setTranslationX(d(Lang.en?14:-14));stage.setAlpha(.6f);
         stage.animate().alpha(1).translationX(0).setDuration(230).setInterpolator(CubicBezierInterpolator.EASE_OUT_QUINT).start();
     }
     void notice(String message,boolean error){
@@ -192,7 +195,7 @@ abstract class Design extends Activity {
     }
     LinearLayout sheet(String caption){
         dismiss();hideKeys();
-        Dialog dlg=dialog=new Dialog(this,android.R.style.Theme_Material_Light_Dialog_NoActionBar);
+        Dialog dlg=dialog=new Dialog(this,night?android.R.style.Theme_Material_Dialog_NoActionBar:android.R.style.Theme_Material_Light_Dialog_NoActionBar);
         LinearLayout list=box(false);list.setBackground(shape(paper,22));pad(list,10,10);
         TextView t=bold(caption,ink,18);pad(t,14,10);list.addView(t,-1,-2);
         ScrollView scroll=new ScrollView(this);scroll.addView(list,-1,-2);dlg.setContentView(scroll);

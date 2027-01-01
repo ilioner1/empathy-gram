@@ -35,7 +35,7 @@ class Client {
     final SharedPreferences prefs;
     final Context context;
     SQLiteDatabase db;
-    String host,me,scope,token,nick;
+    String host,me,scope,token,nick,handle="";
     boolean master;
     volatile boolean stopped;
     final Map<String,JSONObject> rooms=new LinkedHashMap<>();
@@ -72,7 +72,7 @@ class Client {
             return r;
         }finally{conn.disconnect();}
     }
-    private SecretKey deviceKey()throws Exception{
+    SecretKey deviceKey()throws Exception{
         KeyStore ks=KeyStore.getInstance("AndroidKeyStore");ks.load(null);
         if(ks.containsAlias("eg1"))return (SecretKey)ks.getKey("eg1",null);
         KeyGenerator g=KeyGenerator.getInstance("AES","AndroidKeyStore");
@@ -179,19 +179,28 @@ class Client {
     void close(){
         if(identity!=null)Arrays.fill(identity,(byte)0);
         if(storage!=null)Arrays.fill(storage,(byte)0);
-        storage=identity=null;ice=new JSONArray();device=null;token=null;master=false;
+        storage=identity=null;handle="";ice=new JSONArray();device=null;token=null;master=false;
         if(db!=null)db.close();db=null;rooms.clear();skipped.clear();users.clear();unseen.clear();
     }
     String pin(String peer){return prefs.getString(scope+":"+peer,"");}
-    String fingerprint(String peer)throws Exception{
-        String a=me+":"+pub(identity),b=peer+":"+users.get(peer).getString("pub");
-        return fp(a.compareTo(b)<0?a+"|"+b:b+"|"+a).replaceAll("(.{4})","$1 ").trim();
-    }
-    void verify(String peer,String expected)throws Exception{
-        if(!fingerprint(peer).equals(expected)||!pin(peer).isEmpty())throw new Failure("key");
-        String pk=users.get(peer).getString("pub");
-        if(dec.decode(pk).length!=65)throw new Failure("key");
-        if(!prefs.edit().putString(scope+":"+peer,pk).commit())throw new IOException();
+    // Persist the first directory key only. Never accept rotations silently.
+    void rememberFirstKeys()throws Exception{
+        SharedPreferences.Editor changes=prefs.edit();boolean dirty=false;
+        for(Map.Entry<String,JSONObject> entry:users.entrySet()){
+            String peer=entry.getKey(),pk=entry.getValue().optString("pub");
+            if(peer.isEmpty()||me.equals(peer)||pk.length()!=88||!pin(peer).isEmpty())continue;
+            try{
+                byte[] point=dec.decode(pk);
+                if(point.length!=65||point[0]!=4)continue;
+                AlgorithmParameters ec=AlgorithmParameters.getInstance("EC");
+                ec.init(new java.security.spec.ECGenParameterSpec("secp256r1"));
+                java.security.spec.ECPoint xy=new java.security.spec.ECPoint(
+                    new java.math.BigInteger(1,Arrays.copyOfRange(point,1,33)),new java.math.BigInteger(1,Arrays.copyOfRange(point,33,65)));
+                KeyFactory.getInstance("EC").generatePublic(new java.security.spec.ECPublicKeySpec(xy,ec.getParameterSpec(java.security.spec.ECParameterSpec.class)));
+            }catch(IllegalArgumentException|GeneralSecurityException invalid){continue;}
+            changes.putString(scope+":"+peer,pk);dirty=true;
+        }
+        if(dirty&&!changes.commit())throw new IOException();
     }
     boolean trusted(String peer){
         JSONObject u=users.get(peer);
@@ -426,7 +435,7 @@ class Client {
             save(m.getString("id"),peer,"text",m);
         }
         db.execSQL("UPDATE requests SET id='',mark=? WHERE peer=?",new Object[]{answer.getLong("next"),peer});
-        return arr.length()==0?"این گفت‌وگو در دسترس نیست":"بازیابی شد • برای پیام‌های قدیمی‌تر دوباره درخواست بده";
+        return arr.length()==0?Lang.t(302):Lang.t(303);
     }
     void accept(String actor,String kind,String envelope,JSONObject msg)throws Exception{accept(actor,kind,envelope,msg,actor);}
     void accept(String actor,String kind,String envelope,JSONObject msg,String direct)throws Exception{
@@ -473,7 +482,7 @@ class Client {
         JSONObject r=call("sync");JSONArray list=r.getJSONArray("users"),mail=r.getJSONArray("mail");
         users.clear();unseen.clear();
         for(int i=0;i<list.length();i++){JSONObject u=list.getJSONObject(i);users.put(u.getString("user"),u);}
-        nick=r.optString("nick",nick);
+        rememberFirstKeys();nick=r.optString("nick",nick);handle=r.optString("handle","");
         roster(r.getJSONArray("rooms"));
         String status="";int processed=0;
         for(int i=0;i<mail.length();i++){
@@ -506,7 +515,7 @@ class Client {
                 if(f.reason.equals("invalid")||f.reason.equals("size"))skipped.add(id);
                 else if(!Arrays.asList("gone","pending","unavailable").contains(f.reason))throw f;
             }catch(GeneralSecurityException|JSONException|IllegalArgumentException e){
-                skipped.add(id);status="پیام نامعتبر دریافت شد";
+                skipped.add(id);status=Lang.t(304);
             }
         }
         try(Cursor c=db.rawQuery("SELECT peer,count(*) FROM unread GROUP BY peer",null)){
@@ -515,7 +524,7 @@ class Client {
         db.execSQL("DELETE FROM parts WHERE stamp<? AND NOT EXISTS (SELECT 1 FROM log WHERE log.id=parts.mid AND log.peer=parts.peer)",new Object[]{System.currentTimeMillis()-7200000L});
         try(android.database.sqlite.SQLiteStatement expire=db.compileStatement("UPDATE requests SET id='',mark=0 WHERE id<>'' AND deadline<?")){
             expire.bindLong(1,System.currentTimeMillis());
-            return expire.executeUpdateDelete()>0?"این گفت‌وگو در دسترس نیست":status;
+            return expire.executeUpdateDelete()>0?Lang.t(302):status;
         }
     }
 }
