@@ -113,7 +113,9 @@ final class Client {
         db.execSQL("CREATE TABLE IF NOT EXISTS log(id TEXT PRIMARY KEY,peer TEXT,stamp INTEGER,kind TEXT,body BLOB)");
         db.execSQL("CREATE INDEX IF NOT EXISTS history ON log(peer,stamp)");
         db.execSQL("CREATE TABLE IF NOT EXISTS received(id TEXT PRIMARY KEY)");
-        db.execSQL("PRAGMA secure_delete=ON");
+        try(Cursor pragma=db.rawQuery("PRAGMA secure_delete=ON",null)){
+            if(!pragma.moveToFirst()||pragma.getInt(0)!=1)throw new IOException("secure_delete unavailable");
+        }
         db.execSQL("CREATE TABLE IF NOT EXISTS rooms(id TEXT PRIMARY KEY,body BLOB)");
         db.execSQL("CREATE TABLE IF NOT EXISTS unread(id TEXT PRIMARY KEY,peer TEXT)");
         db.execSQL("CREATE TABLE IF NOT EXISTS parts(peer TEXT,mid TEXT,n INTEGER,stamp INTEGER,b BLOB,PRIMARY KEY(peer,mid,n))");

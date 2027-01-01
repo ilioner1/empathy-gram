@@ -5,6 +5,7 @@ android {
     testOptions {
         unitTests.includeAndroidResources = true
         unitTests.all {
+            testLogging { exceptionFormat = 'full' }
             systemProperty 'java.library.path', rootProject.file('../target/debug').absolutePath
             systemProperty 'eg.frames', project.layout.buildDirectory.dir('frames').get().asFile.absolutePath
         }
