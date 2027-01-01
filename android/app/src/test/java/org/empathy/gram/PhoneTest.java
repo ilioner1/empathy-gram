@@ -109,7 +109,13 @@ public class PhoneTest {
         assertEquals(4,a.feed.size());
         a.home();assertTrue(a.rows.getChildCount()>8);frame("dialogs");
         a.settings();frame("settings");a.dismiss();
-        a.newRoom(false);frame("group");a.dismiss();
+        a.newRoom(false);
+        View picker=a.dialog.findViewById(android.R.id.content);
+        ((EditText)picker.findViewWithTag("nameField")).setText("باشگاه کتاب‌خوانی");
+        LinearLayout options=picker.findViewWithTag("choices");
+        ((CheckBox)options.getChildAt(0)).setChecked(true);
+        ((CheckBox)options.getChildAt(1)).setChecked(true);
+        frame("group");a.dismiss();
         a.storyComposer(null);frame("compose");a.dismiss();
         a.storyViewer(Collections.singletonList(obj("from",A,"at",System.currentTimeMillis(),"text","امروز اولین برف سال بارید ☃","style",1,"id",Box.id())),0);
         frame("story");a.dismiss();
@@ -141,6 +147,18 @@ public class PhoneTest {
         assertEquals(1,a.client.messages(rid,10,"").size());
         a.client.rooms.get(rid).put("channel",true);
         try{a.client.destinations(rid);fail("channel subscriber cannot publish");}catch(Client.Failure expected){}
-        c.pause().stop().destroy();
+        for(int i=0;i<70;i++){
+            String k="test-member-"+i;a.users.put(k,obj("nick","مخاطب "+i,"ban","","user",k));a.trusted.add(k);
+        }
+        a.newRoom(false);
+        View fullPicker=a.dialog.findViewById(android.R.id.content);
+        LinearLayout choices=fullPicker.findViewWithTag("choices");
+        for(int i=0;i<69;i++)((CheckBox)choices.getChildAt(i)).setChecked(true);
+        assertFalse(choices.getChildAt(69).isEnabled());
+        EditText search=fullPicker.findViewWithTag("memberSearch");search.setText("test-member-69");
+        assertEquals(View.GONE,choices.getChildAt(0).getVisibility());
+        search.setText("");assertTrue(((CheckBox)choices.getChildAt(0)).isChecked());
+        ((CheckBox)choices.getChildAt(0)).setChecked(false);assertTrue(choices.getChildAt(69).isEnabled());
+        a.dismiss();c.pause().stop().destroy();
     }
 }

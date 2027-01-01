@@ -587,7 +587,9 @@ public class Main extends MediaKit {
         }
         ImageView next=icon("back","بعدی",W,()->storyViewer(items,index+1));next.setRotation(180);actions.addView(next);
         screen.addView(actions,-1,d(56));dlg.setContentView(screen);dlg.show();
-        ui.postDelayed(()->{if(dlg.isShowing())dlg.dismiss();},remaining);
+        Runnable expire=()->{if(dlg.isShowing())dlg.dismiss();};
+        dlg.setOnDismissListener(ignored->ui.removeCallbacks(expire));
+        ui.postDelayed(expire,remaining);
     }
     void storyStateChanged(){if(open&&peer.isEmpty())refresh();}
     void compose(){
@@ -609,13 +611,20 @@ public class Main extends MediaKit {
         TextView count=bold("",W,16);pad(count,16,0);count.setTextDirection(View.TEXT_DIRECTION_LTR);top.addView(count,-2,-2);
         list.addView(top,-1,d(58));
         LinearLayout body=box(false);pad(body,14,10);tall(list,body);
-        EditText input=input(channel?"نام کانال":"نام گروه");add(body,input,0);
-        EditText searchMember=input("جست‌وجوی نام یا شناسه");add(body,searchMember,8);
+        String heading=channel?"نام کانال":"نام گروه";
+        TextView headingLabel=bold(heading,accent,14);pad(headingLabel,6,3);add(body,headingLabel,0);
+        EditText input=input("");input.setContentDescription(heading);input.setTag("nameField");
+        input.setGravity(Gravity.RIGHT|Gravity.CENTER_VERTICAL);input.setTextDirection(View.TEXT_DIRECTION_FIRST_STRONG_RTL);
+        input.setHorizontallyScrolling(false);input.setMaxLines(1);add(body,input,4);
+        TextView searchLabel=bold("جست‌وجوی نام یا شناسه",accent,14);pad(searchLabel,6,3);add(body,searchLabel,6);
+        EditText searchMember=input("");searchMember.setContentDescription("جست‌وجوی مخاطب");searchMember.setTag("memberSearch");
+        searchMember.setGravity(Gravity.RIGHT|Gravity.CENTER_VERTICAL);searchMember.setTextDirection(View.TEXT_DIRECTION_FIRST_STRONG_RTL);
+        searchMember.setHorizontallyScrolling(false);searchMember.setMaxLines(1);add(body,searchMember,4);
         Set<String> chosen=new LinkedHashSet<>();
         LinearLayout controls=box(true);TextView hint=text("مخاطبان تأییدشده • با احتساب خودت",soft,13);
         fill(controls,hint);TextView clear=center("لغو انتخاب",accent,14);
         controls.addView(clear,-2,d(44));add(body,controls,0);
-        ScrollView scroller=new ScrollView(this);LinearLayout people=box(false);scroller.addView(people,-1,-2);tall(body,scroller);
+        ScrollView scroller=new ScrollView(this);LinearLayout people=box(false);people.setTag("choices");scroller.addView(people,-1,-2);tall(body,scroller);
         TextView send=button("ساخت و ارسال دعوت",()->{
             String value=input.getText().toString().trim();
             if(value.isEmpty()||value.length()>48){input.setError("نام باید بین ۱ تا ۴۸ نویسه باشد");return;}
