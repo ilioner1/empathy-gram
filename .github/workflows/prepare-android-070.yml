@@ -1,0 +1,96 @@
+name: Package verified Android input and 0.7 previews
+on:
+  push:
+    branches: [prepare-android-070]
+    paths: ['.github/workflows/prepare-android-070.yml']
+permissions:
+  actions: read
+  contents: write
+jobs:
+  package:
+    if: github.repository == 'ilioner1/empathy-gram'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Check immutable build artifacts and prepare owner-side signing
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ilioner1/empathy-gram
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/$GH_REPO/actions/runs/53211744345 --jq '.head_sha + ":" + .conclusion')" = "31bf85c94bf26769e297c6ab44d1094df16574cb:success"
+          api="repos/$GH_REPO/actions/artifacts"
+          gh api "$api/18430223375/zip" > android.zip
+          gh api "$api/18430865734/zip" > frames.zip
+          echo '8d2f59702fd9015b2fae8d5e3f05dea2a8d239fac5793b45e67c660147ab8d17  android.zip' | sha256sum -c -
+          echo '496044c277cf3d7f237525d41dcf93ae8eb643f1df404cb49beed8b03b532071  frames.zip' | sha256sum -c -
+          unzip -p android.zip app-debug.apk > android.input
+          echo '1a9bfc149b3c1dee9b7699175e4b72362412b8823b80c2fbcadffedbbb53d945  android.input' | sha256sum -c -
+          bt="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -1)"
+          "$bt" verify --verbose android.input
+          "$(dirname "$bt")/aapt" dump badging android.input > metadata
+          grep -F "package: name='org.empathy.gram' versionCode='9' versionName='0.7.0-test'" metadata
+          if grep -q 'application-debuggable' metadata; then exit 1; fi
+          cat > Build-Update.cmd <<'CMD'
+          @echo off
+          setlocal
+          set "APPROOT=%USERPROFILE%\Documents\Codex\2027-01-01\new-chat"
+          set "OUT=%~dp0Empathy-Gram-0.7.0-test.apk"
+          if not exist "%APPROOT%\work\sign.ps1" goto missing
+          if not exist "%APPROOT%\EmpathyGram-signing\public.der" goto missing
+          if not exist "%~dp0android.input" goto missing
+          if exist "%OUT%" goto existing
+          pushd "%APPROOT%" || goto missing
+          where pwsh.exe >nul 2>nul
+          if errorlevel 1 (set "PS=powershell.exe") else (set "PS=pwsh.exe")
+          "%PS%" -NoProfile -File "%APPROOT%\work\sign.ps1" -InputApk "%~dp0android.input" -OutputApk "%~dp0verified-output.tmp" -ExpectedSha256 "1a9bfc149b3c1dee9b7699175e4b72362412b8823b80c2fbcadffedbbb53d945"
+          if errorlevel 1 goto failed
+          popd
+          ren "%~dp0verified-output.tmp" "Empathy-Gram-0.7.0-test.apk"
+          if errorlevel 1 goto renamefailed
+          echo Verified. Your update is "%OUT%"
+          pause
+          exit /b 0
+          :existing
+          echo The output already exists. Extract the package to a new directory.
+          pause
+          exit /b 1
+          :missing
+          echo Use the original signing computer and extract the entire ZIP before running.
+          pause
+          exit /b 1
+          :failed
+          popd
+          :renamefailed
+          echo Update not created. Do not install an unverified file.
+          pause
+          exit /b 1
+          CMD
+          sed -i 's/$/\r/' Build-Update.cmd
+          zip -q -0 Empathy-Gram-0.7.0-Windows.zip android.input Build-Update.cmd
+          sha256sum Empathy-Gram-0.7.0-Windows.zip
+          unzip -t Empathy-Gram-0.7.0-Windows.zip
+          for n in dialogs settings photo chat profile english login group admin story night compose; do
+            unzip -p frames.zip "frames/$n.png" > "$n.png"
+            test -s "$n.png"
+          done
+          cat > notes.md <<'END'
+          **پیش‌نمایش نسخهٔ ۰٫۷ و بستهٔ مخصوص امضای محلی توسط مالک برنامه**
+
+          این ZIP فایل قابل نصب روی گوشی نیست. روی کامپیوتر اصلی ساخت ۰٫۶، بسته را از حالت فشرده خارج کنید. Build-Update.cmd از ابزار قبلی نصب‌شده روی همان رایانه استفاده می‌کند. خروجی امضاشده در همان پوشهٔ استخراج‌شده قرار می‌گیرد. کلید و رمز را به اشتراک نگذارید. برنامهٔ ۰٫۶ را پاک نکنید.
+
+          - پیش‌نمایش خودکار عکس‌ها، نمایش فریم ویدیو و گالری داخل چت
+          - استفاده از اجزای متن‌باز تلگرام اندروید ۱۳٫۵ برای جست‌وجو، فیلدهای ورود، آیکن‌ها و تنظیمات. این پروژه مستقل است و تمام رابط یا سرویس‌های تلگرام را ندارد.
+          - مهلت تحویل رسانه روی سرور دو ساعت است. این محدودیت فایل‌های کامل روی گوشی را حذف نمی‌کند. سرور ۰٫۶ به تغییر نیاز ندارد.
+
+          [نتیجهٔ تست‌ها](https://github.com/ilioner1/empathy-gram/actions/runs/53211744345) · [کد منبع](https://github.com/ilioner1/empathy-gram/tree/31bf85c94bf26769e297c6ab44d1094df16574cb) · [مجوزها](https://github.com/ilioner1/empathy-gram/blob/31bf85c94bf26769e297c6ab44d1094df16574cb/NOTICE.md)
+
+          تصاویر زیر با داده‌های آزمایشی ساخته شده‌اند.
+
+          <img width="220" alt="Chats" src="https://github.com/ilioner1/empathy-gram/releases/download/v0.7.0-rc.1/dialogs.png"> <img width="220" alt="Photo" src="https://github.com/ilioner1/empathy-gram/releases/download/v0.7.0-rc.1/photo.png"> <img width="220" alt="Settings" src="https://github.com/ilioner1/empathy-gram/releases/download/v0.7.0-rc.1/settings.png">
+
+          ### SHA-256
+          END
+          sha256sum Empathy-Gram-0.7.0-Windows.zip android.input | sed 's/^/    /' >> notes.md
+          gh release create v0.7.0-rc.1 --target 31bf85c94bf26769e297c6ab44d1094df16574cb --prerelease --title 'Empathy Gram 0.7 — UI preview and owner signing kit' --notes-file notes.md Empathy-Gram-0.7.0-Windows.zip *.png
+          gh release view v0.7.0-rc.1 --json url,assets --jq '{url,downloads:[.assets[]|{name,url,size,digest}]}'
